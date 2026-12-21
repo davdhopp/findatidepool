@@ -1,7 +1,7 @@
 {
 'use strict';
 /* =====================================================================
-   Seattle Low Tide Live · Phase 1 prototype
+   Find a Tide Pool (findatidepool.com)
    Modules in this file, in order:
      1. CONFIG      spots, weights, thresholds, refresh intervals, catalog
      2. UTIL        time zone math, formatting, storage, fetch with retry

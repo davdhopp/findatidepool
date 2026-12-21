@@ -125,6 +125,7 @@ function go(view, { replace } = {}) {
   afterNav(true);
 }
 function back() {
+  if (NAV.length === 2 && S.fromStart) { showStart(); return; }
   if (NAV.length > 1) NAV.pop(); const v = top();
   S.sel = v.v === 'spot' ? v.id : v.v === 'creature' && v.spot ? v.spot : null;
   if (v.v === 'home' || v.v === 'page') { S.species = v.v === 'page' && v.p === 'guide' ? S.species : null; if (v.v === 'home') try { history.replaceState(null, '', location.pathname + location.search); } catch { } }
@@ -147,6 +148,27 @@ function selectSpot(id, opts = {}) {
   if (!S.cr[id]) creaturesAdapter.fetch(id).then(env => { S.cr[id] = env; S.viewKey = null; render('panel', 'map'); });
 }
 function closeSheet() { goHome(); }
+
+// ---------- Start screen: three choices, nothing else ----------
+const BEHIND = ['top', 'mapcol', 'panel'];
+function showStart() {
+  endTour(true); S.fromStart = false; S.day = null; S.showDays = false;
+  NAV.length = 1; S.sel = null; S.species = null; try { history.replaceState(null, '', location.pathname + location.search); } catch { }
+  afterNav(false); if (!wide()) setDetent('peek', { animate: false });
+  const st = $('start'); st.hidden = false; requestAnimationFrame(() => st.classList.remove('out'));
+  for (const id of BEHIND) $(id).inert = true;
+  setTimeout(() => $('stT').focus({ preventScroll: true }), 60);
+}
+function leaveStart(choice) {
+  const st = $('start'); st.classList.add('out'); setTimeout(() => { if (st.classList.contains('out')) st.hidden = true; }, reduced ? 0 : 300);
+  for (const id of BEHIND) $(id).inert = false;
+  if (choice === 'map') showMap();
+  else { S.fromStart = true; go(choice === 'first' ? { v: 'page', p: 'first' } : { v: choice }); if (!wide()) setDetent('full'); }
+}
+function showMap() { // the map with a light sheet; the short tour runs the first time
+  S.fromStart = false; goHome(); if (!wide()) setDetent('peek');
+  if (!LEARN.P.dismissed.tour) setTimeout(() => startTour(false), reduced ? 100 : 500);
+}
 function mapTap() { if (!wide() && SHEET.d !== 'peek') setDetent('peek'); }
 
 // ---------- Bottom sheet (phones) ----------
@@ -206,6 +228,8 @@ function renderPanel(d, all) {
   let html, key;
   if (v.v === 'home') { key = homeKey(); if (key !== S.viewKey) html = viewHome(); }
   else if (v.v === 'spot') { key = spotKey(v.id); if (key !== S.viewKey) html = viewSpot(v.id); else if (d.has('t')) updateTideBox(); }
+  else if (v.v === 'when') { key = whenKey(); if (key !== S.viewKey) html = viewWhen(); }
+  else if (v.v === 'see') { key = ['see', LEARN.P.watch.join(), (S.targets || []).join()].join('|'); if (key !== S.viewKey) html = viewSee(); }
   else if (v.v === 'find') { key = ['find', (S.targets || []).join(), S.wins.length && S.wins[0].pscore, wxKey()].join('|'); if (key !== S.viewKey) html = viewFind(); }
   else if (v.v === 'creature') { key = ['cr', v.id, v.spot, LEARN.P.watch.join(), S.photo, S.cr[v.spot]?.status, v.spot && (windowAt(v.spot, S.t) || topFor(v.spot, S.t))?.low.t].join('|'); if (key !== S.viewKey) html = viewCreature(v); }
   else { key = pageKey(v.p, d, all); if (key !== S.viewKey) html = viewPage(v.p); else if (v.p === 'tide' && d.has('t')) { const svg = $('ccurve'); if (svg) drawCurve(svg, '9447130', S.t - 12 * HOUR, S.t + 36 * HOUR, { obs: true }); } }
@@ -220,45 +244,69 @@ function renderPanel(d, all) {
 }
 const viewId = v => v.v + ':' + (v.id || v.p || '');
 
-// ---------- Home ----------
-function homeKey() {
-  const w = pick(), gs = groupsOf(filtered(upcoming())).slice(0, 12).map(g => g.best.spot.id + g.t + g.best.pscore).join();
-  return ['home', w && w.spot.id + w.low.t + w.pscore + w.openFrac, S.day, S.fDay, S.fOpen, gs, LEARN.level(), LEARN.P.dismissed.hint, LEARN.P.lastSpot, S.alerts.length, Math.abs(S.surge?.resid || 0) >= .1, wxKey()].join('|');
-}
+// ---------- Home (map mode): a light sheet over the map ----------
+function homeKey() { return ['home', LEARN.P.on, LEARN.P.lastSpot, LEARN.level(), S.alerts.length].join('|'); }
 const wxKey = () => Object.values(S.wx).map(e => e?.status).join();
 function viewHome() {
-  const w = pick(); S.vw = w;
-  let h = '';
-  if (!w) h += `<div class="answer" data-peek><p class="kicker">Next good low</p><p class="ans" style="font-size:22px">${S.fDay ? 'No daylight lows at or below +2 ft in the next 14 days.' : 'No useful lows in the next 14 days' + (S.fOpen ? ' inside park hours.' : '.')}</p>${S.fDay ? '<p class="note">Winter lows fall at night here; daylight minus tides return in spring. Turn off Daylight only to see the night options.</p>' : ''}</div>`;
-  else {
-    const s = w.spot, rd = relDay(w.low.t), o = hoursOn(s, w.low.t), wx = wxAt(s, w.low.t);
-    const great = w.pscore >= CONFIG.thresholds.great, soon = w.low.t - Date.now() < 36 * HOUR;
-    const lead = great ? 'Best tide this week' : w.pscore >= CONFIG.thresholds.ok ? 'Best tide this week' : 'Slim pickings this week';
-    h += `<div class="answer" data-peek>
-      <p class="kicker"><span>${lead}${S.fDay ? ' · daylight' : ''}${S.fOpen ? ' · park hours' : ''}</span><span id="cd"></span></p>
-      <p class="ans">${cap(rd)}, <em>${time(w.low.t)}</em></p>
-      <div class="ansub"><span class="ht ${w.effH < 0 ? 'minus' : ''}">${lowTxt(w.low)}</span><b>${esc(s.name)}</b>${rate(w.pscore, s.id + '|' + w.low.t)}</div>
-      <ul class="facts">
-        <li>${SVGI.clock}${w.openFrac >= .99 ? 'Park open' : w.openFrac > 0 ? `Closes ${time(o.close)}` : 'Park closed'}</li>
-        <li>${w.light === 'night' ? SVGI.moon + 'After dark' : SVGI.sun + (w.light === 'twilight' ? 'Dusk' : 'Daylight')}</li>
-        ${w.clarity ? `<li class="${w.clarity.word === 'Murky' ? 'warnli' : ''}">${SVGI.drop}${w.clarity.word} water</li>` : ''}
-        ${s.preserve ? `<li>${SVGI.hand}Look only</li>` : ''}
-      </ul>
-      <div class="acts"><button class="btn" data-open="${s.id}|${w.low.t}">Open beach</button><button class="btn ghost" data-showmap="${s.id}|${w.low.t}">See on map</button></div>
-      ${Math.abs(w.adj) >= .1 ? `<p class="surge">Water running ${Math.abs(w.adj).toFixed(1)} ft ${w.adj > 0 ? 'high' : 'low'}: expect ${ft(w.effH)}</p>` : ''}
-    </div>`;
-  }
-  const back = LEARN.P.on && LEARN.P.lastSpot && SPOT[LEARN.P.lastSpot] && (!w || LEARN.P.lastSpot !== w.spot.id) ? topFor(LEARN.P.lastSpot) : null;
+  let h = `<div class="mhome" data-peek><p>Tap a beach to see its tides, hours and animals.</p>
+    <div class="acts"><button class="btn small" data-go="when">When should I go?</button><button class="btn ghost small" data-go="see">What can I see?</button></div></div>`;
+  const back = LEARN.P.on && LEARN.P.lastSpot && SPOT[LEARN.P.lastSpot] ? topFor(LEARN.P.lastSpot) : null;
   if (back) h += `<div class="sec"><button class="row" data-spot="${back.spot.id}" data-t="${back.low.t}" style="border-top:0;min-height:52px"><span><span class="t1">Back to ${esc(back.spot.name)}</span><br><span class="t2">${date(back.low.t)}, ${time(back.low.t)} · ${lowTxt(back.low)}</span></span><span class="r">${rate(back.pscore)}</span></button></div>`;
-  h += finderBox();
-  // Days
-  const days = dayList();
-  h += `<section class="sec" aria-labelledby="dT"><h3 id="dT">Pick a day</h3><div class="days" role="group" aria-label="Days">${days.map((x, i) => `<button class="day enter" style="--d:${i}" aria-pressed="${S.day === x.key}" data-day="${x.key}" aria-label="${date(x.t)}${x.lo ? `, lowest ${ft(x.lo.h)}` : ''}${x.g ? `, best ${rateWord(x.g.best.pscore)}` : ''}">${i === 0 ? 'Today' : x.wd}<b>${x.d}</b><span class="lo ${x.lo && x.lo.h < 0 ? 'minus' : ''}">${x.lo ? (x.lo.h < 0 ? '−' : '+') + Math.abs(x.lo.h).toFixed(1) : '·'}</span><i class="${x.g ? cls(x.g.best.pscore) : ''}"></i></button>`).join('')}</div>
-    <div class="chipsrow"><button class="tog" data-fday aria-pressed="${!!S.fDay}">Daylight only</button><button class="tog" data-fopen aria-pressed="${!!S.fOpen}">In park hours</button></div></section>`;
-  h += `<section class="sec" id="dayList">${S.day ? dayDetail(S.day) : bestLows()}</section>`;
-  h += explore();
+  return h + explore();
+}
+
+// ---------- When should I go? Best daylight low and best low overall ----------
+const SEA = [47.6026, -122.3393]; // Seattle tide station, for daylight checks on the tide table
+function bestDaylight() { // best low between dawn and dusk at a beach that's open, next 14 days
+  return upcoming().filter(w => w.light !== 'night' && w.openFrac > 0).sort((a, b) => b.pscore - a.pscore || a.low.t - b.low.t)[0] || null;
+}
+function nextDaylightMinus(after) { // first minus tide in daylight in Seattle's official table after a given time
+  const rows = (typeof OFF !== 'undefined' && OFF['9447130']) || S.tides?.data.stations['9447130'].ex || [];
+  return rows.find(e => e.type === 'L' && e.h < 0 && e.t > after && lightAt(e.t, SEA[0], SEA[1]) === 'day') || null;
+}
+const whenTxt = t => t - Date.now() < 6 * DAY ? cap(relDay(t)) : date(t);
+function whenKey() {
+  const w = pick(), d = bestDaylight(), gs = groupsOf(upcoming()).slice(0, 12).map(g => g.best.spot.id + g.t + g.best.pscore).join();
+  return ['when', w && w.spot.id + w.low.t + w.pscore + w.openFrac, d && d.spot.id + d.low.t + d.pscore, S.day, S.showDays, gs, S.alerts.length, wxKey()].join('|');
+}
+function lowCard(w, kind) {
+  const s = w.spot, night = w.light === 'night';
+  const tag = kind === 'night' ? SVGI.moon + 'Lowest this week, after dark' : kind === 'both' ? SVGI.sun + 'Best this week, in daylight' : SVGI.sun + 'Best in daylight';
+  return `<div class="lcard enter ${night ? 'night' : ''}">
+    <p class="kicker"><span class="tag">${tag}</span><span class="cdn" data-t="${w.low.t}"></span></p>
+    <p class="ans">${whenTxt(w.low.t)}, <em>${time(w.low.t)}</em></p>
+    <div class="ansub"><span class="ht ${w.effH < 0 ? 'minus' : ''}">${lowTxt(w.low)}</span><b>${esc(s.name)}</b>${rate(w.pscore, s.id + '|' + w.low.t)}</div>
+    ${night ? '<p class="note">Bring a headlamp. Animals are harder to spot in the dark.</p>' : ''}
+    <div class="acts"><button class="btn small" data-open="${s.id}|${w.low.t}">Open beach</button><button class="btn ghost small" data-showmap="${s.id}|${w.low.t}">See on map</button></div>
+  </div>`;
+}
+function viewWhen() {
+  const all = pick(), day = bestDaylight();
+  let h = vhead('When should I go?') + '<div data-peek></div>';
+  if (!all && !day) h += `<div class="lcard"><p class="ans sm">No useful lows in the next 2 weeks.</p></div>`;
+  else if (all && all.light !== 'night') { S.vw = all; h += lowCard(all, 'both'); }
+  else {
+    S.vw = day || all;
+    if (day) h += lowCard(day, 'day');
+    else h += `<div class="lcard enter"><p class="kicker"><span class="tag">${SVGI.sun}Best in daylight</span></p><p class="ans sm">No good daylight lows for 2 weeks</p></div>`;
+    const ret = (!day || day.low.h >= 0) ? nextDaylightMinus(day ? day.low.t : Date.now()) : null;
+    if (ret) h += `<p class="note retn">${SVGI.sun} Winter's lowest tides fall at night. Daylight minus tides return ${date(ret.t)}${ret.calc ? ' (about)' : ''}.</p>`;
+    if (all) h += lowCard(all, 'night');
+  }
+  if (!S.showDays && !S.day) h += `<section class="sec"><button class="btn ghost wide" data-showdays="1">Plan another day</button></section>`;
+  else {
+    const days = dayList();
+    h += `<section class="sec" aria-labelledby="dT"><h3 id="dT">Pick a day</h3><div class="days" role="group" aria-label="Days">${days.map((x, i) => `<button class="day enter" style="--d:${i}" aria-pressed="${S.day === x.key}" data-day="${x.key}" aria-label="${date(x.t)}${x.lo ? `, lowest ${ft(x.lo.h)}` : ''}${x.g ? `, best ${rateWord(x.g.best.pscore)}` : ''}">${i === 0 ? 'Today' : x.wd}<b>${x.d}</b><span class="lo ${x.lo && x.lo.h < 0 ? 'minus' : ''}">${x.lo ? (x.lo.h < 0 ? '−' : '+') + Math.abs(x.lo.h).toFixed(1) : '·'}</span><i class="${x.g ? cls(x.g.best.pscore) : ''}"></i></button>`).join('')}</div></section>`;
+    h += `<section class="sec" id="dayList">${S.day ? dayDetail(S.day) : bestLows()}</section>`;
+  }
   return h;
 }
+
+// ---------- What can I see? ----------
+function viewSee() {
+  return vhead('What can I see?') + '<div data-peek></div>' + finderBox() + `<section class="sec"><h3>Common at low tide</h3>${guideGrid()}</section>`;
+}
+
 // ---------- Find an animal ----------
 const ALLSP = (() => { const seen = new Set(), out = [];
   for (const k of Object.values(CBY)) { if (seen.has(k.sci) || CONFIG.regionalOnly.includes(k.sci) || ALGAE.has(k.g) && !k.ext) continue; seen.add(k.sci);
@@ -340,7 +388,7 @@ function dayDetail(key) {
   return h;
 }
 function explore() {
-  const items = [['guide', SVGI.book, 'Field guide'], ['tide', SVGI.wave, 'Tide chart'], ['alerts', SVGI.bell, S.alerts.length ? `Alerts (${S.alerts.length})` : 'Alerts'], ['gems', SVGI.gem, 'Hidden gems'], ['intel', SVGI.chat, 'Beach reports'], ['code', SVGI.leaf, 'Beach code'], ['learn', SVGI.user, 'Your experience'], ['sources', SVGI.info, 'Data and sources'], ['tour', SVGI.hand, 'How it works']];
+  const items = [['guide', SVGI.book, 'Field guide'], ['tide', SVGI.wave, 'Tide chart'], ['alerts', SVGI.bell, S.alerts.length ? `Alerts (${S.alerts.length})` : 'Alerts'], ['gems', SVGI.gem, 'Hidden gems'], ['intel', SVGI.chat, 'Beach reports'], ['code', SVGI.leaf, 'Beach code'], ['learn', SVGI.user, 'Your experience'], ['sources', SVGI.info, 'Data and sources'], ['tour', SVGI.hand, 'How the map works'], ['first', SVGI.leaf, 'Tide pooling basics']];
   return `<section class="sec explore" style="margin-top:8px"><h3>Explore</h3><ul class="list grid2">${items.map(([p, ic, t]) => `<li><button class="row" data-page="${p}"><span class="ico">${ic}</span><span class="t1">${t}</span></button></li>`).join('')}</ul></section>`;
 }
 
@@ -486,14 +534,15 @@ function postHtml(p) {
 }
 
 // ---------- Pages ----------
-const PAGES = { guide: 'Field guide', tide: 'Tide chart', alerts: 'Alerts', gems: 'Hidden gems', intel: 'Beach reports', code: 'Beach code', learn: 'Your experience', sources: 'Data and sources' };
+const PAGES = { first: 'Tide pooling basics', guide: 'Field guide', tide: 'Tide chart', alerts: 'Alerts', gems: 'Hidden gems', intel: 'Beach reports', code: 'Beach code', learn: 'Your experience', sources: 'Data and sources' };
 function pageKey(p, d, all) {
   const k = { guide: [S.species, LEARN.P.watch.join(), Object.values(S.cr).filter(e => e.status === 'live').length], tide: [S.surge?.resid, S.tides?.status, S.obs?.data.rows.length], alerts: [S.alerts.length, S.wins.length && S.wins[0].pscore, wxKey()], gems: [S.showGems], intel: [S.moreIntel, S.intel?.data.length], code: [], learn: [JSON.stringify(LEARN.P.fav), LEARN.P.watch.join(), LEARN.P.on, LEARN.P.detail, LEARN.level(), Object.keys(LEARN.P.spots).length, Object.keys(LEARN.P.cr).length], sources: [S.tides?.status, S.obs?.status, wxKey(), S.tilesStatus, Object.values(S.cr).filter(e => e.status === 'live').length, (all || d.has('src')) ? Math.floor(Date.now() / 60000) : 0] }[p] || [];
   return ['page', p, ...k].join('|');
 }
 function viewPage(p) {
   let b = '';
-  if (p === 'guide') b = pageGuide();
+  if (p === 'first') b = pageFirst();
+  else if (p === 'guide') b = pageGuide();
   else if (p === 'tide') b = pageTide();
   else if (p === 'alerts') b = pageAlerts();
   else if (p === 'gems') b = pageGems();
@@ -504,11 +553,22 @@ function viewPage(p) {
   return vhead(PAGES[p]) + `<div data-peek></div>` + b;
 }
 const FEATURED = ['ochre', 'plumose', 'aggregating', 'purplecrab', 'redrock', 'moonsnail', 'hermissenda', 'sealemon', 'gumboot', 'linedchiton', 'cucumber', 'urchin', 'mottled', 'leather', 'blood', 'painted', 'kelpcrab', 'hermit', 'sculpin', 'gunnel', 'eelgrass', 'octopus', 'sunflower'];
-function pageGuide() {
+function guideGrid() {
   const P = LEARN.P, rank = id => (LEARN.isWatch(id) ? 1000 : 0) + (P.on ? (P.cr[id]?.n || 0) : 0);
   const order = FEATURED.slice().sort((a, b) => rank(b) - rank(a) || FEATURED.indexOf(a) - FEATURED.indexOf(b));
-  return `<section class="sec"><p class="note" style="margin-top:0">Tap an animal to see its field-guide card and the beaches where it turns up most; the map highlights them.</p>
-    <div class="cgrid">${order.map((id, i) => { const k = CBY[id]; return `<button class="ccard enter" style="--d:${i}" data-guide="${id}">${icon(k.g, k.color, 40)}<span class="cn">${esc(k.name)}${LEARN.isWatch(id) ? ' <span class="star">★</span>' : ''}</span><span class="cm">${esc(k.zone || '')}</span></button>`; }).join('')}</div></section>`;
+  return `<div class="cgrid">${order.map((id, i) => { const k = CBY[id]; return `<button class="ccard enter" style="--d:${i}" data-guide="${id}">${icon(k.g, k.color, 40)}<span class="cn">${esc(k.name)}${LEARN.isWatch(id) ? ' <span class="star">★</span>' : ''}</span><span class="cm">${esc(k.zone || '')}</span></button>`; }).join('')}</div>`;
+}
+function pageGuide() {
+  return `<section class="sec"><p class="note" style="margin-top:0">Tap an animal to see its field-guide card and the beaches where it turns up most; the map highlights them.</p>${guideGrid()}</section>`;
+}
+function pageFirst() {
+  const tips = [['Go at low tide', 'The lower the tide, the more you see. Minus tides, below 0 ft, are best.'],
+    ['Arrive early', 'Get there about an hour before the low. Head back when the water starts coming in.'],
+    ['Look, don\'t take', 'Step on bare rock, put rocks back the way you found them, and leave animals where they are.'],
+    ['Wear shoes that grip', 'Wet rock and seaweed are slippery.']];
+  return `<section class="sec"><ol class="tips">${tips.map(([b, t], i) => `<li class="enter" style="--d:${i}"><span><b>${b}</b>${t}</span></li>`).join('')}</ol>
+    <div class="acts" style="margin-top:16px"><button class="btn" data-go="when">When should I go?</button><button class="btn ghost" data-go="map">Show me the map</button></div>
+    <p class="note"><button class="linkbtn" data-page="code">Read the beach code</button></p></section>`;
 }
 function pageTide() {
   const last = S.obs?.data.rows.at(-1), sg = S.surge;
@@ -581,9 +641,10 @@ function pageSources() {
 
 // ---------- Small live bits ----------
 function updateCountdown() {
-  const el = $('cd'), el2 = $('cd2'); if (!S.tides || (!el && !el2)) return; const now = Date.now();
+  const el = $('cd'), el2 = $('cd2'); if (!S.tides) return; const now = Date.now();
   const fmt = ms => { const d = Math.floor(ms / DAY), h = Math.floor(ms % DAY / HOUR), m = Math.floor(ms % HOUR / MIN); return ms <= 0 ? 'now' : d ? `in ${d}d ${h}h` : h ? `in ${h}h ${m}m` : `in ${m} min`; };
   if (el && S.vw) el.textContent = S.vw.low.t > now ? fmt(S.vw.low.t - now) : 'happening now';
+  document.querySelectorAll('.cdn[data-t]').forEach(c => { const t = +c.dataset.t; c.textContent = t > now ? fmt(t - now) : 'happening now'; });
   if (el2) { const lowE = S.tides.data.stations['9447130'].ex.find(e => e.type === 'L' && e.t > now); el2.innerHTML = lowE ? `Next low ${lowTxt(lowE)}, ${fmt(lowE.t - now)}<small>${relDay(lowE.t)} at ${time(lowE.t)}, Seattle</small>` : '·'; }
 }
 function renderHuntChip() {
@@ -655,13 +716,12 @@ function openGem(g) {
 
 // ---------- First-visit guide: four short steps with a spotlight ----------
 const TOUR = [
-  { t: () => $('pv').querySelector('.answer'), h: 'Your best tide this week', p: 'When to go, where, and how good it is.', prep: () => { if (!wide()) setDetent('peek'); } },
-  { t: () => { const id = S.vw?.spot.id, el = id && markers[id]?.el; const ok = el && el.style.visibility !== 'hidden' && (() => { const r = el.getBoundingClientRect(), p = $('panel').getBoundingClientRect(); return r.top > 60 && r.bottom < (wide() ? innerHeight : p.top) && r.left > (wide() ? p.right : 0); })(); return ok ? el : document.querySelector('.mk.clu.sel') || $('mapKey'); }, h: 'Pins rate each beach', p: 'For the low named at the top of the map. Tap a pin to open it.', key: true },
-  { t: () => $('pv').querySelector('.days'), h: 'Plan another day', p: 'Pick a day and the pins update.', prep: () => { if (!wide()) setDetent('half'); setTimeout(() => { const d = $('dT'); if (d) $('pv').scrollTo({ top: d.offsetTop - 8 }); }, 340); } },
-  { t: () => $('mapPlay'), h: 'Watch the tide go out', p: 'Play shows the shore uncovering around the low.', prep: () => { if (!wide()) setDetent('peek'); } }
+  { t: () => { const id = pick()?.spot.id, el = id && markers[id]?.el; const ok = el && el.style.visibility !== 'hidden' && (() => { const r = el.getBoundingClientRect(), p = $('panel').getBoundingClientRect(); return r.top > 60 && r.bottom < (wide() ? innerHeight : p.top) && r.left > (wide() ? p.right : 0); })(); return ok ? el : document.querySelector('.mk.clu') || $('mapKey'); }, h: 'Pins rate each beach', p: 'For the low shown at the top. Tap a pin to open a beach.', key: true, prep: () => { if (!wide()) setDetent('peek'); } },
+  { t: () => $('mapTime'), h: 'Pick another low', p: 'Tap here to plan a different day.' },
+  { t: () => $('mapPlay'), h: 'Watch the tide go out', p: 'Play shows the shore uncovering around the low.' }
 ];
 function startTour(manual) {
-  if (top().v !== 'home') goHome(); endTour(true);
+  if (top().v !== 'home') { S.fromStart = false; goHome(); } if (!wide()) setDetent('peek'); endTour(true);
   const o = document.createElement('div'); o.id = 'tour'; o.setAttribute('role', 'dialog'); o.setAttribute('aria-modal', 'true'); o.setAttribute('aria-labelledby', 'tourH');
   o.innerHTML = '<div class="spot"></div><div class="tip"></div>'; document.body.appendChild(o);
   o.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.tn) { S.tourI++; S.tourI < TOUR.length ? tourStep() : endTour(); } else if (b.dataset.tx) endTour(); });
@@ -691,7 +751,7 @@ function bindUI() {
   $('scrubR').addEventListener('input', e => setT(base + +e.target.value * MIN));
   $('scNow').addEventListener('click', () => setT(Date.now()));
   $('mapPlay').addEventListener('click', playTide);
-  $('mapTime').addEventListener('click', () => { if (top().v !== 'home') goHome(); if (!wide()) setDetent('half'); setTimeout(() => { const d = $('dT'); if (d) $('pv').scrollTo({ top: d.offsetTop - 8, behavior: reduced ? 'auto' : 'smooth' }); d && $('pv').querySelector('.day[aria-pressed=true], .day')?.focus({ preventScroll: true }); }, 80); });
+  $('mapTime').addEventListener('click', () => { S.showDays = true; if (top().v !== 'when') { S.fromStart = false; go({ v: 'when' }); } else { S.viewKey = null; render('panel'); } if (!wide()) setDetent('full'); setTimeout(() => { const d = $('dT'); if (d) $('pv').scrollTo({ top: d.offsetTop - 8, behavior: reduced ? 'auto' : 'smooth' }); d && $('pv').querySelector('.day[aria-pressed=true], .day')?.focus({ preventScroll: true }); }, 80); });
   $('scJump').addEventListener('click', jumpNextGreat);
   let play = 0; $('scPlay').addEventListener('click', e => {
     if (play) { clearInterval(play); play = 0; e.target.textContent = 'Play'; e.target.setAttribute('aria-pressed', 'false'); return; }
@@ -700,8 +760,10 @@ function bindUI() {
   });
   $('dlgClose').addEventListener('click', closeDlg);
   $('dlg').addEventListener('click', e => { if (e.target === $('dlg')) closeDlg(); });
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('dlg').open && top().v !== 'home') back(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('dlg').open && $('start').hidden && top().v !== 'home') back(); });
   $('srcBtn').addEventListener('click', () => go({ v: 'page', p: 'sources' }));
+  $('homeBtn').addEventListener('click', showStart);
+  $('start').addEventListener('click', e => { const b = e.target.closest('[data-start]'); if (b) leaveStart(b.dataset.start); });
   $('lyFit').addEventListener('click', () => fitAll());
   $('legendBtn').addEventListener('click', e => { const l = $('mapLegend'); l.hidden = !l.hidden; e.currentTarget.setAttribute('aria-expanded', !l.hidden); });
   document.addEventListener('input', e => { if (e.target.id === 'tslide') setT(+e.target.value); if (e.target.id === 'fq') suggest(e.target.value); });
@@ -712,7 +774,7 @@ function bindUI() {
   document.addEventListener('pointerup', () => { drag = null; });
   function moveCurve(e) { const r = drag.svg.getBoundingClientRect(), k = clamp((e.clientX - r.left - 26 * r.width / (drag.svg.viewBox.baseVal.width || r.width)) / (r.width * (1 - 32 / (drag.svg.viewBox.baseVal.width || r.width)))); setT(+drag.sl.min + k * (+drag.sl.max - +drag.sl.min)); }
   document.addEventListener('click', e => {
-    const b = e.target.closest('button'); if (!b || b.closest('.mk')) return; const d = b.dataset;
+    const b = e.target.closest('button'); if (!b || b.closest('.mk') || b.closest('#start')) return; const d = b.dataset;
     if (d.open) { const [id, t] = d.open.split('|'); setT(+t); selectSpot(id); }
     else if (d.showmap) { const [id, t] = d.showmap.split('|'); LEARN.track('pick', (S.vw && S.vw.light === 'day') ? 'day' : 'night'); setT(+t); S.sel = id; render('map'); if (!wide()) setDetent('peek'); flyTo(SPOT[id]); }
     else if (d.bd) { const [id, t] = d.bd.split('|'); const w = S.wins.find(x => x.spot.id === id && x.low.t === +t); if (w) openBreakdown(w); }
@@ -731,6 +793,9 @@ function bindUI() {
     else if (d.cleanhunt) clearHunt();
     else if (d.plan) { const [id, t] = d.plan.split('|'); setT(+t); selectSpot(id); S.tab = 'cr'; S.crFilter = 'all'; S.viewKey = null; render('panel'); }
     else if (d.page === 'tour') { startTour(true); }
+    else if (d.go === 'map') showMap();
+    else if (d.go) { S.fromStart = false; go({ v: d.go }); if (!wide()) setDetent('full'); }
+    else if (d.showdays) { S.showDays = true; render('panel'); setTimeout(() => { const el = $('dT'); if (el) $('pv').scrollTo({ top: el.offsetTop - 70, behavior: reduced ? 'auto' : 'smooth' }); }, 60); }
     else if (d.page) { go({ v: 'page', p: d.page }); }
     else if (d.more) setDetent('half');
     else if (d.back) back();
@@ -777,14 +842,13 @@ async function init() {
   const first = pick(); if (first) setT(first.low.t); // the map opens on the best low, not on this minute
   render('all');
   requestAnimationFrame(() => { setDetent(SHEET.d, { animate: false }); if (map && !SPOT[location.hash.slice(1)]) { const f = () => map.fitBounds([[-122.56, 47.24], [-122.28, 47.96]], { padding: { top: wide() ? 110 : 125, bottom: wide() ? 120 : 16, left: 20, right: 60 }, duration: 0 }); map.loaded() ? f() : map.once('load', f); } });
-  const hashId = location.hash.slice(1); if (SPOT[hashId]) selectSpot(hashId);
+  const hashId = location.hash.slice(1); if (SPOT[hashId]) { $('start').hidden = true; selectSpot(hashId); } else showStart();
   obsAdapter.fetch().then(env => { S.obs = env; buildWindows(); render('all'); });
   tidesAdapter.fetch().then(env => { if (env.status === 'live') { S.tides = env; buildWindows(); buildTicks(); render('all'); } else { S.tides.error = env.error; render('src'); } });
   for (const k of Object.keys(CONFIG.anchors)) weatherAdapter.fetch(k).then(env => { S.wx[k] = env; buildWindows(); render('all'); });
   setInterval(() => obsAdapter.fetch().then(env => { S.obs = env; buildWindows(); render('all'); }), CONFIG.refresh.observedMin * MIN);
   setInterval(() => { for (const k of Object.keys(CONFIG.anchors)) weatherAdapter.fetch(k).then(env => { S.wx[k] = env; buildWindows(); render('all'); }); }, CONFIG.refresh.weatherMin * MIN);
   setInterval(updateCountdown, 1000);
-  if (!LEARN.P.dismissed.tour && !SPOT[location.hash.slice(1)]) setTimeout(() => startTour(false), 900);
   setInterval(() => render('src'), 60000);
   setInterval(() => { buildWindows(); render('all'); }, 10 * MIN);
 }

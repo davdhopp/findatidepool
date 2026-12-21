@@ -40,7 +40,7 @@ icon = ("data:image/svg+xml," + "%3Csvg xmlns='http://www.w3.org/2000/svg' viewB
 meta = (f'<meta name="description" content="{html.escape(desc)}">\n'
         f'<link rel="canonical" href="{SITE}">\n'
         f'<meta property="og:type" content="website">\n<meta property="og:url" content="{SITE}">\n'
-        f'<meta property="og:title" content="Seattle Low Tide Live">\n<meta property="og:description" content="{html.escape(desc)}">\n'
+        f'<meta property="og:title" content="Find a Tide Pool">\n<meta property="og:description" content="{html.escape(desc)}">\n'
         f'<meta name="theme-color" content="#1d5d7e">\n<link rel="icon" href="{icon}">')
 head = head[:start] + meta + head[end:]
 
