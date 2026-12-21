@@ -70,6 +70,8 @@ for name in os.listdir(os.path.join(ROOT, 'site')):  # static files: link previe
     shutil.copy(os.path.join(ROOT, 'site', name), os.path.join(OUT, name))
 with open(os.path.join(OUT, 'robots.txt'), 'w') as f:
     f.write('User-agent: *\nAllow: /\n')
+with open(os.path.join(OUT, 'version.json'), 'w') as f:  # lets open pages notice a newer build and reload
+    json.dump({'build': DATA['builtAt']}, f)
 status = os.path.join(WORK, 'status.json')
 if os.path.exists(status):  # data ages, handy for checking the refresh from a browser
     with open(status) as a, open(os.path.join(OUT, 'status.json'), 'w') as b:

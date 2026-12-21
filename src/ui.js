@@ -863,7 +863,21 @@ function bindUI() {
 }
 
 // ---------- Boot: render embedded and computed data at once, then try live sources in the background ----------
+// A saved copy of an older build reloads itself, on open and when someone comes back to the tab.
+function checkVersion() {
+  if (!DATA.hosted || !DATA.builtAt) return;
+  fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(v => {
+    if (!v || !(v.build > DATA.builtAt)) return;
+    let tried = null; try { tried = sessionStorage.getItem('reloadFor'); } catch { }
+    if (tried === String(v.build)) return; // already reloaded once for this build; don't loop
+    try { sessionStorage.setItem('reloadFor', String(v.build)); } catch { }
+    location.reload();
+  }).catch(() => { });
+}
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => { if (document.hidden) hiddenAt = Date.now(); else if (hiddenAt && Date.now() - hiddenAt > 10 * 60 * 1000) checkVersion(); });
 async function init() {
+  checkVersion();
   LEARN.session(); S.tab = 'plan'; S.fDay = false; S.fOpen = false;
   bindUI(); initMap(); setDetent('peek', { animate: false });
   S.src.light = { status: 'computed', source: window.SunCalc ? 'SunCalc, computed here' : 'Solar approximation, computed here', fetchedAt: Date.now() };
