@@ -2,7 +2,7 @@
 # Usage: python3 tools/build.py <workDir> <outDir>
 #   workDir holds live.json (from tools/live_build.py) and, when refreshed, official.json and obs.json.
 #   Anything missing in workDir falls back to data/seed.
-import json, os, sys, time, html
+import json, os, shutil, sys, time, html
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORK, OUT = sys.argv[1], sys.argv[2]
@@ -34,14 +34,21 @@ DATA['builtAt'] = int(time.time() * 1000)
 head = src('head.html')
 start = head.index('<meta name="claude:search"')
 end = head.index('>', start) + 1
-desc = 'When is the next good low tide near Seattle, which beach should you go to, and what might you find there? A live map of tide pools from Mukilteo to Tacoma with tides, weather, water clarity, park hours and rules.'
+desc = 'Several days a month, low tide uncovers sea stars, anemones, crabs and octopus on Seattle beaches. Find a Tide Pool shows when to go, which beach, and what you might find, from Mukilteo to Tacoma. Free, with live NOAA tides and weather.'
 icon = ("data:image/svg+xml," + "%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%231d5d7e'/%3E"
         "%3Cpath d='M8 38c6-6 10-6 16 0s10 6 16 0 10-6 16 0v18H8z' fill='%23e8dcc6'/%3E%3Ccircle cx='24' cy='24' r='6' fill='%23e8801f'/%3E%3C/svg%3E")
+LD = {'@context': 'https://schema.org', '@type': 'WebApplication', 'name': 'Find a Tide Pool', 'url': SITE, 'description': desc,
+      'applicationCategory': 'TravelApplication', 'operatingSystem': 'Any', 'isAccessibleForFree': True,
+      'areaServed': {'@type': 'Place', 'name': 'Puget Sound beaches from Mukilteo to Tacoma, Washington'}}
 meta = (f'<meta name="description" content="{html.escape(desc)}">\n'
         f'<link rel="canonical" href="{SITE}">\n'
         f'<meta property="og:type" content="website">\n<meta property="og:url" content="{SITE}">\n'
         f'<meta property="og:title" content="Find a Tide Pool">\n<meta property="og:description" content="{html.escape(desc)}">\n'
-        f'<meta name="theme-color" content="#1d5d7e">\n<link rel="icon" href="{icon}">')
+        f'<meta property="og:image" content="{SITE}og.png">\n<meta property="og:image:width" content="1200">\n<meta property="og:image:height" content="630">\n'
+        f'<meta property="og:image:alt" content="Illustrated tide pool with sea stars, anemones, a crab and an octopus">\n<meta property="og:site_name" content="Find a Tide Pool">\n'
+        f'<meta name="twitter:card" content="summary_large_image">\n<link rel="apple-touch-icon" href="{SITE}apple-touch-icon.png">\n<meta name="apple-mobile-web-app-title" content="Tide Pools">\n'
+        f'<script type="application/ld+json">{json.dumps(LD, ensure_ascii=False)}</script>\n'
+        f'<meta name="theme-color" content="#0c3a52">\n<link rel="icon" href="{icon}">')
 head = head[:start] + meta + head[end:]
 
 page = head + """
@@ -59,6 +66,8 @@ with open(os.path.join(OUT, '404.html'), 'w') as f:
     f.write('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
             '<title>Page not found</title><meta http-equiv="refresh" content="0; url=/"></head>'
             '<body><p>That page does not exist. <a href="/">Go to the tide map</a>.</p></body></html>\n')
+for name in os.listdir(os.path.join(ROOT, 'site')):  # static files: link preview image, home screen icon
+    shutil.copy(os.path.join(ROOT, 'site', name), os.path.join(OUT, name))
 with open(os.path.join(OUT, 'robots.txt'), 'w') as f:
     f.write('User-agent: *\nAllow: /\n')
 status = os.path.join(WORK, 'status.json')

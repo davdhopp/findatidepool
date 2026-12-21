@@ -50,6 +50,9 @@ function icon(g, c, sz = 34) {
   return `<svg width="${sz}" height="${sz}" viewBox="0 0 40 40" aria-hidden="true">${body[g] || body.star}</svg>`;
 }
 const SVGI = { // small line icons for facts and the Explore list
+  pin: '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 15s5-4.7 5-8.5a5 5 0 0 0-10 0C3 10.3 8 15 8 15z" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="8" cy="6.5" r="1.8" fill="currentColor"/></svg>',
+  cal: '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M2 7h12M5.5 1.5v3M10.5 1.5v3" stroke="currentColor" stroke-width="1.6"/></svg>',
+  share: '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 10V2M5 4.5L8 1.5l3 3M4 7H3v7h10V7h-1" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   clock: '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 4.5V8l2.5 1.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
   moon: '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 2.2A6 6 0 1 0 13.8 11 5 5 0 0 1 10.5 2.2z" fill="currentColor"/></svg>',
   sun: '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3.2" fill="currentColor"/><path d="M8 1v2M8 13v2M1 8h2M13 8h2M3 3l1.4 1.4M11.6 11.6 13 13M3 13l1.4-1.4M11.6 4.4 13 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
@@ -151,8 +154,12 @@ function closeSheet() { goHome(); }
 
 // ---------- Start screen: three choices, nothing else ----------
 const BEHIND = ['top', 'mapcol', 'panel'];
+function startHints() {
+  const w = pick(); if (w) $('stNext').textContent = `Next big low: ${date(w.low.t).split(', ')[0]} ${time(w.low.t)}, ${lowTxt(w.low)}`;
+  $('stMap').textContent = `${Object.keys(SPOT).length} beaches from Mukilteo to Tacoma`;
+}
 function showStart() {
-  endTour(true); S.fromStart = false; S.day = null; S.showDays = false;
+  startHints(); endTour(true); S.fromStart = false; S.day = null; S.showDays = false;
   NAV.length = 1; S.sel = null; S.species = null; try { history.replaceState(null, '', location.pathname + location.search); } catch { }
   afterNav(false); if (!wide()) setDetent('peek', { animate: false });
   const st = $('start'); st.hidden = false; requestAnimationFrame(() => st.classList.remove('out'));
@@ -415,12 +422,13 @@ function planTab(s, w, out) {
   if (!w) return `<section class="sec"><p>Nothing useful in range. Try another beach or check back as the tide tables roll forward.</p></section>`;
   const lvl = LEARN.level(), inWin = S.t >= w.a && S.t <= w.b, nx = bestFor(s.id, S.t);
   let h = `<section class="sec"><div class="wincard"><div><div class="h ${w.effH < 0 ? 'minus' : ''}">${lowTxt(w.low)}</div><div style="margin-top:4px">Low at <b>${time(w.low.t)}</b>, ${date(w.low.t)}<br>Go ${time(w.a)} to ${time(w.b)}</div></div></div>
+    <div class="planacts"><a class="btn ghost small" href="https://www.google.com/maps/dir/?api=1&amp;destination=${s.lat},${s.lon}" target="_blank" rel="noopener">${SVGI.pin}Directions</a><button class="btn ghost small" data-cal="${s.id}|${w.low.t}">${SVGI.cal}Add to calendar</button><button class="btn ghost small" data-share="${s.id}|${w.low.t}">${SVGI.share}Share</button></div>
     ${nx && nx !== w && nx.low.t < w.low.t ? `<p class="note">Sooner: <button class="linkbtn" data-t="${nx.low.t}">${relDay(nx.low.t)} ${time(nx.low.t)}, ${lowTxt(nx.low)}</button> (${rateWord(nx.pscore).toLowerCase()})</p>` : ''}
     ${Math.abs(w.adj) >= .1 ? `<p class="surge">Water running ${Math.abs(w.adj).toFixed(1)} ft ${w.adj > 0 ? 'high' : 'low'}: expect ${ft(w.effH)}</p>` : ''}
     <div class="tidebox"><svg id="tcurve" role="img" aria-label="Tide around this low"></svg>
       <label class="sr" for="tslide">Time around this low</label><input type="range" id="tslide" min="${w.low.t - 6 * HOUR}" max="${w.low.t + 6 * HOUR}" step="${5 * MIN}" value="${clamp(S.t, w.low.t - 6 * HOUR, w.low.t + 6 * HOUR)}">
       <div class="tl"><span id="tsLab">·</span><span aria-hidden="true">⟷ drag</span></div></div>
-    ${out.length ? `<button class="peekcr" data-tab="cr" data-crf="out">${out.slice(0, 5).map(c => icon(CBY[c.id].g, CBY[c.id].color, 30)).join('')}<span><b>${out.length} animals</b> out at this low ›</span></button>` : ''}
+    ${out.length ? `<button class="peekcr" data-tab="cr" data-crf="out">${out.slice(0, 5).map(c => icon(CBY[c.id].g, CBY[c.id].color, 30)).join('')}<span><b>${out.length} kinds of sea life</b> seen here are uncovered at this low ›</span></button>` : ''}
     ${w.bonus ? `<p class="note"><span class="foryou">+${w.bonus.v} for you</span> ${esc(w.bonus.why.join('; '))}</p>` : ''}
     ${w.caps.map(c => `<p class="note no">${esc(c)}</p>`).join('')}</section>`;
   if (LEARN.suggestRule(s.id)) h += `<section class="sec"><div class="suggest"><p style="margin:0 0 8px">You check ${esc(s.name)} often. Want a heads-up when it gets a minus tide?</p><button class="btn small" data-mkrule="${s.id}">Make that rule</button> <button class="btn ghost small" data-norule="${s.id}">No thanks</button></div></section>`;
@@ -563,9 +571,10 @@ function pageGuide() {
 }
 function pageFirst() {
   const tips = [['Go at low tide', 'The lower the tide, the more you see. Minus tides, below 0 ft, are best.'],
+    ['Know the season', 'From March to early September the low tides come in daylight, and June and July mornings are the best of the year. From October to February they come at night.'],
     ['Arrive early', 'Get there about an hour before the low. Head back when the water starts coming in.'],
     ['Look, don\'t take', 'Step on bare rock, put rocks back the way you found them, and leave animals where they are.'],
-    ['Wear shoes that grip', 'Wet rock and seaweed are slippery.']];
+    ['Dress for it', 'Shoes that grip and warm layers. At night, bring a headlamp and a friend. Watch for big wakes from passing ferries and ships.']];
   return `<section class="sec"><ol class="tips">${tips.map(([b, t], i) => `<li class="enter" style="--d:${i}"><span><b>${b}</b>${t}</span></li>`).join('')}</ol>
     <div class="acts" style="margin-top:16px"><button class="btn" data-go="when">When should I go?</button><button class="btn ghost" data-go="map">Show me the map</button></div>
     <p class="note"><button class="linkbtn" data-page="code">Read the beach code</button></p></section>`;
@@ -698,6 +707,29 @@ function jumpNextGreat() {
 }
 
 // ---------- Dialogs ----------
+const SITE_URL = () => /^https?:$/.test(location.protocol) && !/test\.local|claudeusercontent/.test(location.host) ? location.origin + location.pathname : 'https://findatidepool.com/';
+function lowPlan(id, t) { const s = SPOT[id], w = (S.wins || []).find(x => x.spot.id === id && x.low.t === t) || spotW(id); return { s, w }; }
+function icsTime(t) { return new Date(t).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, ''); }
+function calendarDlg(id, t) {
+  const { s, w } = lowPlan(id, t); if (!w) return;
+  const url = SITE_URL() + '#' + id + '@' + w.low.t, a = w.a, b = Math.max(w.b, w.low.t + 30 * MIN);
+  const title = `Tide pooling at ${s.name}`, place = `${s.name}, ${s.area}`;
+  const details = `Low tide ${lowTxt(w.low)} at ${time(w.low.t)}. Arrive by ${time(w.a)} and head back as the water comes in.${w.light === 'night' ? ' Bring a headlamp.' : ''} Wear shoes that grip. ${url}`;
+  const esc2 = x => x.replace(/([,;\\])/g, '\\$1');
+  const ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Find a Tide Pool//EN', 'BEGIN:VEVENT', `UID:${id}-${w.low.t}@findatidepool.com`, `DTSTAMP:${icsTime(Date.now())}`, `DTSTART:${icsTime(a)}`, `DTEND:${icsTime(b)}`,
+    `SUMMARY:${esc2(title)}`, `LOCATION:${esc2(place)}`, `GEO:${s.lat};${s.lon}`, `DESCRIPTION:${esc2(details)}`, `URL:${url}`, 'BEGIN:VALARM', 'TRIGGER:-PT2H', 'ACTION:DISPLAY', `DESCRIPTION:${esc2(title)}`, 'END:VALARM', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+  const href = URL.createObjectURL(new Blob([ics], { type: 'text/calendar' }));
+  const g = 'https://calendar.google.com/calendar/render?action=TEMPLATE&text=' + encodeURIComponent(title) + '&dates=' + icsTime(a) + '/' + icsTime(b) + '&location=' + encodeURIComponent(place) + '&details=' + encodeURIComponent(details);
+  openDlg(`<h2 id="dlgT">Add to your calendar</h2><p>${esc(s.name)}, ${date(w.low.t)}. Arrive by ${time(w.a)}; the low is at ${time(w.low.t)}.</p>
+    <div class="acts" style="flex-direction:column;align-items:stretch"><a class="btn" href="${href}" download="tide-pool-${id}.ics">Apple Calendar or Outlook</a><a class="btn ghost" href="${g}" target="_blank" rel="noopener">Google Calendar</a></div>`);
+}
+async function shareLow(id, t) {
+  const { s, w } = lowPlan(id, t); if (!w) return;
+  const url = SITE_URL() + '#' + id + '@' + w.low.t;
+  const text = `Tide pooling? Low tide at ${s.name}, ${date(w.low.t)} at ${time(w.low.t)} (${lowTxt(w.low)}).`;
+  if (navigator.share) { try { await navigator.share({ title: 'Find a Tide Pool', text, url }); } catch { } return; }
+  try { await navigator.clipboard.writeText(text + ' ' + url); toast('Link copied. Paste it to a friend.'); } catch { toast(url); }
+}
 function openDlg(html) { $('dlgBody').innerHTML = html; const d = $('dlg'); try { d.showModal(); } catch { d.setAttribute('open', ''); } }
 function closeDlg() { const d = $('dlg'); if (d.close) d.close(); else d.removeAttribute('open'); }
 function openBreakdown(w) {
@@ -793,6 +825,8 @@ function bindUI() {
     else if (d.cleanhunt) clearHunt();
     else if (d.plan) { const [id, t] = d.plan.split('|'); setT(+t); selectSpot(id); S.tab = 'cr'; S.crFilter = 'all'; S.viewKey = null; render('panel'); }
     else if (d.page === 'tour') { startTour(true); }
+    else if (d.cal) { const [id, t] = d.cal.split('|'); calendarDlg(id, +t); }
+    else if (d.share) { const [id, t] = d.share.split('|'); shareLow(id, +t); }
     else if (d.go === 'map') showMap();
     else if (d.go) { S.fromStart = false; go({ v: d.go }); if (!wide()) setDetent('full'); }
     else if (d.showdays) { S.showDays = true; render('panel'); setTimeout(() => { const el = $('dT'); if (el) $('pv').scrollTo({ top: el.offsetTop - 70, behavior: reduced ? 'auto' : 'smooth' }); }, 60); }
@@ -825,7 +859,7 @@ function bindUI() {
     if (e.target.id === 'gemTog') { S.showGems = e.target.checked; render('map', 'panel'); }
   });
   document.addEventListener('submit', e => { if (e.target.id !== 'alForm') return; e.preventDefault(); S.alerts.push({ spot: $('alSpot').value, ht: +$('alHt').value, wind: +$('alWind').value, day: $('alDay').checked, days: +$('alDays').value }); store.set('alerts', S.alerts); toast('Rule saved.'); render('panel'); });
-  addEventListener('hashchange', () => { const id = location.hash.slice(1); if (SPOT[id] && id !== S.sel) selectSpot(id); });
+  addEventListener('hashchange', () => { const [id, t] = location.hash.slice(1).split('@'); if (SPOT[id] && (id !== S.sel || t)) { if (+t) setT(+t); selectSpot(id); } });
 }
 
 // ---------- Boot: render embedded and computed data at once, then try live sources in the background ----------
@@ -841,8 +875,8 @@ async function init() {
   S.tides = await tidesFallback(); buildWindows(); buildTicks();
   const first = pick(); if (first) setT(first.low.t); // the map opens on the best low, not on this minute
   render('all');
-  requestAnimationFrame(() => { setDetent(SHEET.d, { animate: false }); if (map && !SPOT[location.hash.slice(1)]) { const f = () => map.fitBounds([[-122.56, 47.24], [-122.28, 47.96]], { padding: { top: wide() ? 110 : 125, bottom: wide() ? 120 : 16, left: 20, right: 60 }, duration: 0 }); map.loaded() ? f() : map.once('load', f); } });
-  const hashId = location.hash.slice(1); if (SPOT[hashId]) { $('start').hidden = true; selectSpot(hashId); } else showStart();
+  requestAnimationFrame(() => { setDetent(SHEET.d, { animate: false }); if (map && !SPOT[location.hash.slice(1).split('@')[0]]) { const f = () => map.fitBounds([[-122.56, 47.24], [-122.28, 47.96]], { padding: { top: wide() ? 110 : 125, bottom: wide() ? 120 : 16, left: 20, right: 60 }, duration: 0 }); map.loaded() ? f() : map.once('load', f); } });
+  const [hashId, hashT] = location.hash.slice(1).split('@'); if (SPOT[hashId]) { $('start').hidden = true; if (+hashT > Date.now() - 6 * HOUR) setT(+hashT); selectSpot(hashId); } else showStart();
   obsAdapter.fetch().then(env => { S.obs = env; buildWindows(); render('all'); });
   tidesAdapter.fetch().then(env => { if (env.status === 'live') { S.tides = env; buildWindows(); buildTicks(); render('all'); } else { S.tides.error = env.error; render('src'); } });
   for (const k of Object.keys(CONFIG.anchors)) weatherAdapter.fetch(k).then(env => { S.wx[k] = env; buildWindows(); render('all'); });
