@@ -913,18 +913,21 @@ async function probeTiles() {
   } catch { S.tilesStatus = 'embedded'; }
   render('src');
 }
-function initSvgMap(reason) { // stylized SVG coastline so the experience never breaks
+function initSvgMap(reason) { // a plain drawn map for browsers without WebGL: same land, same pins, no panning
   S.tilesStatus = 'svg'; S.mapNote = reason; $('map').hidden = true; const host = $('svgmap'); host.hidden = false;
-  const lat0 = 47.6, k = 1000, cx = Math.cos(lat0 * Math.PI / 180), P = ([lon, lat]) => [((lon + 122.75) * cx * k).toFixed(1), ((48.0 - lat) * k).toFixed(1)];
-  const path = LAND.map(rings => rings.map(r => 'M' + r.map(P).join('L') + 'Z').join('')).join('');
-  host.innerHTML = `<svg viewBox="${(-122.62 + 122.75) * cx * k} ${(48.0 - 47.97) * k} ${0.42 * cx * k} ${0.77 * k}" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
-    <rect x="0" y="0" width="2000" height="2000" fill="var(--sea)"/>
-    <path id="svgBand" d="${path}" fill="none" stroke="#d9913c" stroke-width="2" stroke-linejoin="round"/>
-    <path d="${path}" fill="var(--land)" stroke="#9c8664" stroke-width=".6" fill-rule="evenodd"/></svg>`;
+  const k = 1000, cx = Math.cos(47.6 * Math.PI / 180), P = ([lon, lat]) => [((lon + 122.75) * cx * k).toFixed(1), ((48.0 - lat) * k).toFixed(1)];
+  const ring = r => 'M' + r.map(P).join('L') + 'Z', line = c => 'M' + c.map(P).join('L');
+  const core = (OC ? OC.land : landFC).features.map(f => f.geometry.coordinates.map(ring).join('')).join(''), shore = (OC ? OC.coast : coastFC).features.map(f => line(f.geometry.coordinates)).join('');
+  const wide_ = OUT ? OUT.land.features.map(f => f.geometry.coordinates.map(ring).join('')).join('') : '', roads = OSMD?.roads ? OSMD.roads.features.filter(f => /^(mw|tr)$/.test(f.properties.c)).map(f => line(f.geometry.coordinates)).join('') : '';
+  const names = [['Seattle', -122.30, 47.625], ['Tacoma', -122.43, 47.243], ['Everett', -122.19, 47.985], ['Bellevue', -122.19, 47.61], ['Bremerton', -122.65, 47.567]];
+  host.innerHTML = `<svg viewBox="${(-122.62 + 122.75) * cx * k} ${(48.0 - 47.99) * k} ${0.42 * cx * k} ${0.79 * k}" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+    <path class="sl" d="${wide_}"/><path id="svgBand" d="${shore}" fill="none" stroke="#d9913c" stroke-width="2" stroke-linejoin="round"/>
+    <path class="sl" d="${core}"/><path class="sc" d="${shore}"/><path class="sr1" d="${roads}"/>
+    ${names.map(([n, lon, lat]) => `<text x="${P([lon, lat])[0]}" y="${P([lon, lat])[1]}">${n}</text>`).join('')}</svg>`;
   const svg = host.querySelector('svg');
   const place = () => { const r = svg.getBoundingClientRect(), vb = svg.viewBox.baseVal, sc = Math.min(r.width / vb.width, r.height / vb.height), ox = (r.width - vb.width * sc) / 2, oy = (r.height - vb.height * sc) / 2;
-    for (const s of CONFIG.spots) { const [x, y] = P([s.lon, s.lat]).map(Number); Object.assign(markers[s.id].el.style, { left: ox + (x - vb.x) * sc + 'px', top: oy + (y - vb.y) * sc + 'px' }); } };
-  for (const s of CONFIG.spots) { const el = markerEl(s); el.style.width = el.style.height = '30px'; host.appendChild(el); markers[s.id] = { el }; }
+    if (r.width) for (const s of CONFIG.spots) { const [x, y] = P([s.lon, s.lat]).map(Number); Object.assign(markers[s.id].el.style, { left: ox + (x - vb.x) * sc + 'px', top: oy + (y - vb.y) * sc + 'px' }); } };
+  for (const s of CONFIG.spots) { const el = markerEl(s); host.appendChild(el); markers[s.id] = { el }; }
   svgMap = { place }; const ro = new ResizeObserver(place); ro.observe(host); place();
 }
 function renderMapState() {
