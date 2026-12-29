@@ -24,11 +24,7 @@ const LEARN = (() => {
   // new: first visit; standard; expert: many visits or keeps opening score breakdowns. The person can pin a level.
   const autoLevel = () => (P.sessions >= 6 || P.breakdowns >= 3) ? 'expert' : P.sessions <= 1 ? 'new' : 'standard';
   const level = () => P.detail !== 'auto' ? P.detail : autoLevel();
-  function mults() { // bounded nudges to two weights, from behaviour
-    if (!P.on) return { light: 1, hours: 1 };
-    const lean = clamp((P.filters.day + P.picks.day - P.picks.night) / 4, -1, 1);
-    return { light: P.locks.light ? 1 : 1 + .5 * lean, hours: P.locks.hours ? 1 : 1 + .3 * clamp(P.filters.open / 3) };
-  }
+  function mults() { return { hours: !P.on || P.locks.hours ? 1 : 1 + .3 * clamp(P.filters.open / 3) }; } // a bounded nudge from behaviour
   const affinity = id => { const s = P.spots[id]; return s ? clamp(Math.log1p(s.n) / Math.log(8)) * decay(s.t) : 0; };
   function bonus(spot) {
     if (!P.on) return null;
@@ -41,24 +37,22 @@ const LEARN = (() => {
   }
   function learned() {
     const out = [], m = mults();
-    if (Math.abs(m.light - 1) > .05) out.push({ k: 'light', text: m.light > 1 ? `Daylight matters more to you, so light counts ×${m.light.toFixed(1)} in scores.` : `You don't mind night lows, so darkness costs less (×${m.light.toFixed(1)}).` });
     if (m.hours > 1.05) out.push({ k: 'hours', text: `You stick to park hours, so open hours count ×${m.hours.toFixed(1)}.` });
     const top = Object.entries(P.spots).filter(([id, s]) => SPOT[id] && s.n >= 2).sort((a, b) => b[1].n * decay(b[1].t) - a[1].n * decay(a[1].t)).slice(0, 3);
     if (top.length) out.push({ k: 'spots', text: 'Beaches you come back to: ' + top.map(([id]) => SPOT[id].name).join(', ') + '. They get a small boost.' });
     if (P.auto.length) out.push({ k: 'auto', text: 'Watchlist picks from your browsing: ' + P.auto.filter(id => P.watch.includes(id)).map(id => CBY[id]?.name).filter(Boolean).join(', ') + '.' });
     return out;
   }
-  const suggestRule = id => P.on && (P.spots[id]?.n || 0) >= 3 && !P.suggested[id] && !S.alerts.some(r => r.spot === id);
   function forget(k) {
-    if (k === 'light' || k === 'hours') P.locks[k] = 1;
+    if (k === 'hours') P.locks[k] = 1;
     if (k === 'spots') P.spots = {};
     if (k === 'auto') { P.watch = P.watch.filter(id => !P.auto.includes(id)); P.auto.forEach(id => P.dismissed['w:' + id] = 1); P.auto = []; }
     save();
   }
-  return { get P() { return P; }, save, session, track, level, autoLevel, mults, bonus, learned, suggestRule, forget, affinity,
+  return { get P() { return P; }, save, session, track, level, autoLevel, mults, bonus, learned, forget, affinity,
     isWatch: id => P.watch.includes(id), isFav: id => P.fav.includes(id),
     toggleFav(id) { P.fav = P.fav.includes(id) ? P.fav.filter(x => x !== id) : P.fav.concat(id); save(); },
     toggleWatch(id) { if (P.watch.includes(id)) { P.watch = P.watch.filter(x => x !== id); P.auto = P.auto.filter(x => x !== id); P.dismissed['w:' + id] = 1; } else P.watch = P.watch.concat(id); save(); },
-    setOn(v) { P.on = v; save(); }, setDetail(v) { P.detail = v; save(); }, dismiss(k) { P.dismissed[k] = 1; save(); }, markSuggested(id) { P.suggested[id] = 1; save(); },
+    setOn(v) { P.on = v; save(); }, setDetail(v) { P.detail = v; save(); }, dismiss(k) { P.dismissed[k] = 1; save(); },
     reset() { const s = P.sessions; P = blank(); P.sessions = s; P.last = Date.now(); save(); } };
 })();

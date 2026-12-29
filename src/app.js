@@ -25,8 +25,8 @@ const CONFIG = {
   window: { bandFt: 1.0, maxHalfHours: 2 },
   thresholds: { great: 70, ok: 50, usefulLowFt: 2.0 },
   // Go Score weights. They are normalised, so any positive numbers work. Tune freely.
-  // Conditions score: can you tide pool well at this low? Community reports are not part of it.
-  weights: { tide: 36, light: 12, clarity: 14, wind: 8, temp: 3, hours: 12, advisories: 7, habitat: 8 },
+  // Conditions score: can you tide pool well at this low? Day or night is shown, never scored. Community reports are not part of it.
+  weights: { tide: 36, clarity: 14, wind: 8, temp: 3, hours: 12, advisories: 7, habitat: 8 },
   habitat: { rock: 1, cobble: .75, sand: .35, mud: .25 }, // added beyond the brief so rocky beaches outrank sand flats at the same tide
   // Scoring curves (see scoreWindow for how each is used)
   curves: { tideBestFt: -2.5, tideZeroFt: 2.0, windCalm: 6, windBad: 20, tempCold: 30, tempWarm: 52, rainMurkyMm: 20, rainNowMmH: 2.5, rippleMph: 8, rippleBadMph: 22 },
@@ -230,14 +230,12 @@ const fD = new Intl.DateTimeFormat('en-US', { timeZone: TZ, weekday: 'short', mo
 const fWD = new Intl.DateTimeFormat('en-US', { timeZone: TZ, weekday: 'long' });
 const time = t => fT.format(t);
 const date = t => fD.format(t);
-const ft = h => (h < 0 ? '−' : '+') + Math.abs(h).toFixed(1) + ' ft';
-function relDay(t, now = Date.now()) {
-  const dd = Math.round((laDate(...ymd(t)) - laDate(...ymd(now))) / DAY);
-  const hr = la(t).h, night = hr >= 17 || hr < 4;
-  if (dd === 0) return night ? 'tonight' : hr < 12 ? 'this morning' : 'this afternoon';
-  if (dd === 1 && hr < 4) return 'tonight';
-  if (dd === 1) return night ? 'tomorrow night' : 'tomorrow';
-  return fWD.format(t) + (night ? ' night' : hr < 12 ? ' morning' : ' afternoon');
+const ft = h => (Math.abs(h) < .05 ? '' : h < 0 ? '−' : '+') + Math.abs(h).toFixed(1) + ' ft';
+function relDay(t, now = Date.now()) { // "tonight", "tomorrow morning", "Friday evening". Hours before 4 AM belong to the night before.
+  const hr = la(t).h, late = hr < 4, d0 = late ? t - 4 * HOUR : t, n0 = late || la(now).h < 4 ? now - 4 * HOUR : now;
+  const dd = Math.round((laDate(...ymd(d0)) - laDate(...ymd(n0))) / DAY), part = late || hr >= 21 ? 'night' : hr < 12 ? 'morning' : hr < 17 ? 'afternoon' : 'evening';
+  if (dd === 0) return hr >= 17 || late ? 'tonight' : `this ${part}`;
+  return dd === 1 ? `tomorrow ${part}` : `${fWD.format(d0)} ${part}`;
 }
 function ymd(t) { const p = la(t); return [p.y, p.mo, p.d]; }
 function ago(ts) {
@@ -545,7 +543,7 @@ function sampleCreatures(id) {
     return { id: c.id, name: c.name, sci: c.sci, L: clamp(c.base * fit * (.7 + .55 * hash(id + c.id)), 0, .95), photo: null };
   }).sort((a, b) => b.L - a.L);
 }
-const likeWord = L => L >= .7 ? 'Very likely' : L >= .45 ? 'Likely' : L >= .2 ? 'Possible' : 'Occasional';
+const likeWord = L => L >= .7 ? 'Logged the most' : L >= .3 ? 'Logged often' : L >= .08 ? 'Logged sometimes' : 'Logged rarely'; // how often people record it here, not a promise
 
 // --- Community intel (stub). Later: Reddit Data API and review platforms server-side, under their terms. Never scraped.
 const SAMPLE_POSTS = [
@@ -605,7 +603,7 @@ function scoreGems() {
 const SPOT = {};
 for (const s of CONFIG.spots) { s.q = DATA.spots[s.id].q; [s.lat, s.lon] = DATA.spots[s.id].snap; s.station = DATA.tide.assign[s.id].station; s.stationKm = DATA.tide.assign[s.id].km; s.anchor = Object.entries(CONFIG.anchors).sort((a, b) => km(s.q, a[1]) - km(s.q, b[1]))[0][0]; SPOT[s.id] = s; }
 const base = Math.floor(Date.now() / (10 * MIN)) * 10 * MIN;
-const S = { t: base, sel: null, species: null, filter: 'all', showGems: false, src: {}, wx: {}, cr: {}, wins: [], alerts: store.get('alerts') || [] };
+const S = { t: base, lowT: base, when: store.get('when') || 'any', loc: null, sel: null, species: null, filter: 'all', showGems: false, src: {}, wx: {}, cr: {}, wins: [], alerts: store.get('alerts') || [] };
 let raf = 0; const dirty = new Set();
 function render(...parts) { parts.forEach(p => dirty.add(p)); if (!raf) raf = requestAnimationFrame(flush); }
 function flush() {
@@ -613,10 +611,8 @@ function flush() {
   const all = d.has('all');
   try {
     if (all || d.has('t') || d.has('map')) renderMapState();
-    if (all || d.has('t')) renderScrubLabel();
     renderPanel(d, all);
-    if (all || d.has('src')) renderPill();
-    renderNight();
+    if (all || d.has('src')) renderFresh();
   } catch (e) { console.error(e); }
 }
 
@@ -695,15 +691,14 @@ function buildWindows() {
   S.wins = out.sort((x, y) => x.low.t - y.low.t);
 }
 // Go Score: weighted sum of component scores (each 0..1), times 100, with two hard caps.
-// Learned multipliers (adaptive experience) can tilt the light and hours weights; the breakdown says so.
+// A learned multiplier (adaptive experience) can tilt the hours weight; the breakdown says so.
 function scoreWindow(spot, w) {
-  const M = LEARN.mults(), W = { ...CONFIG.weights, light: CONFIG.weights.light * M.light, hours: CONFIG.weights.hours * M.hours }, C = CONFIG.curves, tot = Object.values(W).reduce((a, b) => a + b, 0), parts = [];
+  const M = LEARN.mults(), W = { ...CONFIG.weights, hours: CONFIG.weights.hours * M.hours }, C = CONFIG.curves, tot = Object.values(W).reduce((a, b) => a + b, 0), parts = [];
   const adj = Math.abs(w.adj || 0) >= .1 ? w.adj : 0, h = w.low.h + adj, t = w.low.t;
   const push = (k, label, val, s, note) => parts.push({ k, label, val, s, note, pts: 100 * W[k] / tot * s, max: 100 * W[k] / tot });
   push('tide', 'Tide height', ft(h) + (adj ? ` (table ${ft(w.low.h)})` : ''), clamp((C.tideZeroFt - h) / (C.tideZeroFt - C.tideBestFt)),
     (h <= -2 ? 'Big minus tide: the lowest zone is out' : h < 0 ? 'Minus tide: low zone exposed' : h < 1 ? 'Low zone partly exposed' : 'Mostly mid zone') + (adj ? `. Adjusted ${adj > 0 ? '+' : '−'}${Math.abs(adj).toFixed(1)} ft for water running ${adj > 0 ? 'high' : 'low'} today` : ''));
-  let ls = 0, n = 0; for (let x = w.a; x <= w.b; x += 15 * MIN) { const L = lightAt(x, spot.lat, spot.lon); ls += L === 'day' ? 1 : L === 'twilight' ? .6 : .3; n++; }
-  const L0 = lightAt(t, spot.lat, spot.lon); push('light', 'Daylight', L0 === 'day' ? 'Daylight' : L0 === 'twilight' ? 'Twilight' : 'After dark', ls / n, (L0 === 'night' ? 'Doable with headlamps, harder to spot animals' : '') + (Math.abs(M.light - 1) > .05 ? ` · weight ×${M.light.toFixed(1)} for you` : ''));
+  const L0 = lightAt(t, spot.lat, spot.lon); // day, twilight or night: shown to people, not scored
   const wx = wxAt(spot, t), wxSrc = S.wx[spot.anchor]?.status;
   const cl = clarityAt(spot, w), srcNote = wxSrc === 'live' ? 'NWS, live' : NWS ? 'NWS forecast' : 'Sample weather';
   push('clarity', 'Water clarity', cl ? cl.word : 'Unknown', cl ? cl.s : .6, cl ? cl.why : 'Beyond the forecast range: neutral score');
@@ -711,13 +706,14 @@ function scoreWindow(spot, w) {
     push('wind', 'Wind', wx.wind + ' mph' + (wx.dir ? ' ' + wx.dir : '') + (wx.gust && wx.gust > wx.wind + 5 ? `, gusts ${wx.gust}` : ''), clamp(1 - (Math.max(wx.wind, (wx.gust || 0) * .7) - C.windCalm) / (C.windBad - C.windCalm)), srcNote);
     push('temp', 'Air temperature', wx.temp + '°F', clamp((wx.temp - C.tempCold) / (C.tempWarm - C.tempCold), .15, 1), wx.short || '');
   } else { for (const [k, l] of [['wind', 'Wind'], ['temp', 'Air temperature']]) push(k, l, 'No forecast yet', .6, 'Beyond the forecast range: neutral score'); }
-  const of = openFrac(spot, w.a, w.b); push('hours', 'Park open', of >= .99 ? 'Whole window' : of <= 0 ? 'Closed' : Math.round(of * 100) + '% of window', of, (spot.hours.verified ? '' : 'Hours not yet verified') + (M.hours > 1.05 ? ` · weight ×${M.hours.toFixed(1)} for you` : ''));
+  const hrs = hoursOn(spot, t), usable = Math.min(w.b, hrs.close) - Math.max(w.a, hrs.open), of = usable < 45 * MIN ? 0 : openFrac(spot, w.a, w.b); // under 45 open minutes isn't a visit
+  push('hours', 'Park open', of >= .99 ? 'Whole window' : of <= 0 ? 'Closed' : Math.round(of * 100) + '% of window', of, (spot.hours.verified ? '' : 'Hours not yet verified') + (M.hours > 1.05 ? ` · weight ×${M.hours.toFixed(1)} for you` : ''));
   const al = alertsAt(spot, w.a, w.b);
   push('advisories', 'Advisories', al.length ? al[0].event : cl?.cso ? 'Possible sewer overflow' : 'None active', al.length ? .2 : cl?.cso ? .5 : 1, al.length ? al[0].headline : cl?.cso ? 'Heavy rain the day before; check King County\'s overflow map before touching the water' : 'NWS alerts for this shore');
   const HB = CONFIG.habitat, hab = .6 * HB[spot.sub[0]] + .4 * (HB[spot.sub[1]] ?? HB[spot.sub[0]]);
   push('habitat', 'Habitat', spot.sub.slice(0, 2).join(' and '), hab, 'Rock and cobble hold the most tide pool life; sand and mud hold less');
   let score = Math.round(parts.reduce((a, p) => a + p.pts, 0)); const caps = [];
-  if (of <= 0) { score = Math.min(score, 30); caps.push('Capped at 30: the park is closed for the whole window'); }
+  if (of <= 0) { score = Math.min(score, 30); caps.push('Capped at 30: the park is closed then'); }
   if (h > 1.5) { score = Math.min(score, 40); caps.push('Capped at 40: the low is too high for the lower zones'); }
   return { score, parts, caps, light: L0, openFrac: of, effH: h, clarity: cl };
 }
@@ -729,7 +725,7 @@ function topFor(spotId, from = Date.now()) {
   const c = S.wins.filter(w => w.spot.id === spotId && w.b >= from && w.low.t <= from + 7 * DAY);
   const open = c.filter(w => w.openFrac > 0); return (open.length ? open : c).sort((a, b) => b.pscore - a.pscore || a.low.t - b.low.t)[0] || bestFor(spotId, from);
 }
-function windowAt(spotId, t) { return S.wins.find(w => w.spot.id === spotId && t >= w.a && t <= w.b); }
+function windowAt(spotId, t) { return S.wins.filter(w => w.spot.id === spotId && Math.abs(w.low.t - t) < 3 * HOUR).sort((a, b) => Math.abs(a.low.t - t) - Math.abs(b.low.t - t))[0]; } // this beach's window for a given low
 function headline() { // the window the verdict talks about: best score in the next 7 days (earliest wins ties), else best overall
   const up = upcoming(); if (!up.length) return null;
   const week = up.filter(w => w.low.t < Date.now() + 7 * DAY), pool = week.length ? week : up;
@@ -745,7 +741,7 @@ function decode(str) { // Google polyline decoding (1e5 precision)
 const LAND = DATA.coast.map(p => p.map(decode));
 const landFC = { type: 'FeatureCollection', features: LAND.map(rings => ({ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: rings } })) };
 const coastFC = { type: 'FeatureCollection', features: LAND.flatMap(rings => rings.map(r => ({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: r } }))) };
-let map = null, svgMap = null; const markers = {}, gemMarkers = {};
+let map = null, svgMap = null; const markers = {};
 // Width in pixels for a band of W metres at each zoom (exponential base 2 matches Web Mercator).
 // Band width in pixels: exaggerated so the shore reads at regional zoom, easing toward true width close in so streets and paths stay visible.
 const bandWidth = W => { const E = CONFIG.map.zones.exaggerate, k = 2 * W / (156543.03 * Math.cos(47.6 * Math.PI / 180)), px = z => k * 2 ** z;
@@ -756,12 +752,13 @@ function zoneWidths(h) { // cumulative exposed widths in metres for a water leve
 }
 function markerEl(spot) {
   const b = document.createElement('button'); b.className = 'mk' + (spot.preserve ? ' pre' : ''); b.type = 'button';
-  b.setAttribute('aria-label', spot.name); b.addEventListener('click', e => { e.stopPropagation(); selectSpot(spot.id, { peek: true }); });
+  b.setAttribute('aria-label', spot.name); b.addEventListener('click', e => { e.stopPropagation(); tapPin(spot.id); });
   return b;
 }
 // ---- Map detail: embedded label layers (and OpenStreetMap layers when DATA.osm is present) ----
-const MAPC = { day: { lab: '#4a3f30', labHalo: 'rgba(232,220,198,.9)', water: '#d5ecf5', waterHalo: 'rgba(19,70,95,.6)', road: '#fffaf0', roadCase: '#c9b99c', minor: '#f6efe2', park: '#c6d4a5', path: '#8a6f4a', rail: '#8d8478' },
-  night: { lab: '#c9d6dc', labHalo: 'rgba(20,32,38,.9)', water: '#8fb8cc', waterHalo: 'rgba(4,16,24,.7)', road: '#56656c', roadCase: '#1b282e', minor: '#3d4c53', park: '#2f4434', path: '#9a8a6c', rail: '#6c6a66' } };
+const MAPC = { day: { sea: '#2f7396', land: '#eadfca', shore: '#9c8664', major: '#fbe6b2', motor: '#f3c07a', lab: '#4a3f30', labHalo: 'rgba(238,228,208,.92)', water: '#e2f2f8', waterHalo: 'rgba(24,82,110,.55)', road: '#fffaf0', roadCase: '#c9b99c', minor: '#f6efe2', park: '#c6d4a5', path: '#8a6f4a', rail: '#8d8478' },
+  night: { sea: '#0f3247', land: '#29383f', shore: '#5d6d70', major: '#6b6b5a', motor: '#8a7350', lab: '#c9d6dc', labHalo: 'rgba(20,32,38,.9)', water: '#8fb8cc', waterHalo: 'rgba(4,16,24,.7)', road: '#56656c', roadCase: '#1b282e', minor: '#3d4c53', park: '#2f4434', path: '#9a8a6c', rail: '#6c6a66' } };
+const darkMode = matchMedia('(prefers-color-scheme: dark)');
 function labelLayers() {
   const c = MAPC.day, F = (k) => ['==', ['get', 'k'], k];
   return [
@@ -782,6 +779,21 @@ const OSMD = (() => { const o = DATA.osm; if (!o) return null; const N = o._n, f
   return fc; })();
 const OC = DATA.osmCoast ? (() => { const c = DATA.osmCoast, P = a => FC(a.map(rings => ({ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: rings.map(decPoly) } }))), Lf = a => FC(a.map(e => ({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: decPoly(e) } })));
   return { land: P(c.lo), landOut: P(c.loOut), landHi: P(c.hi), coast: Lf(c.cLo), coastOut: Lf(c.cLoOut), coastHi: Lf(c.cHi) }; })() : null;
+// The wider region (coarse land, highways, place names) sits under the detailed core so the map has no cut edge.
+const dec4 = s => decPoly(s).map(([x, y]) => [x * 10, y * 10]); // stored at 1e-4 degrees
+const OUT = DATA.outer ? { land: FC(DATA.outer.land.map(r => ({ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: r.map(dec4) } }))), edge: FC(DATA.outer.edge.map(e => ({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: dec4(e) } }))), hw: FC(DATA.outer.hw.map(([c, r, e]) => ({ type: 'Feature', properties: r ? { c, r } : { c }, geometry: { type: 'LineString', coordinates: dec4(e) } }))) } : null;
+if (OUT) DATA.places.features.push(...DATA.outer.places);
+const outerSources = () => OUT ? { xland: { type: 'geojson', data: OUT.land }, xedge: { type: 'geojson', data: OUT.edge }, xhw: { type: 'geojson', data: OUT.hw } } : {};
+function outerLayers(c) {
+  if (!OUT) return []; const W = (a, b) => ['interpolate', ['exponential', 1.5], ['zoom'], 7, a, 10, b, 13, b * 2.2];
+  return [{ id: 'x-land', type: 'fill', source: 'xland', paint: { 'fill-color': c.land } },
+    { id: 'x-edge', type: 'line', source: 'xedge', paint: { 'line-color': c.shore, 'line-width': ['interpolate', ['linear'], ['zoom'], 7, .4, 9, .5, 15, 1.4] } },
+    { id: 'x-ferry', type: 'line', source: 'xhw', filter: ['==', ['get', 'c'], 'fe'], paint: { 'line-color': '#cfe6f0', 'line-width': 1.2, 'line-dasharray': [3, 3], 'line-opacity': .6 } },
+    { id: 'x-minor', type: 'line', source: 'xhw', minzoom: 8.6, filter: ['==', ['get', 'c'], 'pr'], paint: { 'line-color': c.major, 'line-width': W(.4, .8) } },
+    { id: 'x-major', type: 'line', source: 'xhw', filter: ['==', ['get', 'c'], 'tr'], paint: { 'line-color': c.motor, 'line-width': W(.6, 1.3) } },
+    { id: 'x-motor', type: 'line', source: 'xhw', filter: ['==', ['get', 'c'], 'mw'], paint: { 'line-color': c.motor, 'line-width': W(.9, 1.7) } }];
+}
+const outerLabels = () => OUT ? [{ id: 'x-ref', type: 'symbol', source: 'xhw', minzoom: 8.5, filter: ['all', ['has', 'r'], ['in', ['get', 'c'], ['literal', ['mw', 'tr']]]], layout: { 'symbol-placement': 'line', 'text-field': ['get', 'r'], 'text-font': ['Noto Sans Medium'], 'text-size': 11, 'symbol-spacing': 420, 'text-rotation-alignment': 'viewport', 'text-padding': 6 }, paint: { 'text-color': '#fff', 'text-halo-color': '#b8661c', 'text-halo-width': 3 } }] : [];
 const SPLIT = 12.5; // below this zoom the light shoreline is used everywhere; above it, the precise one near beaches
 const shoreVariants = (id, base) => OC ? [{ ...base, id, source: 'coast', maxzoom: SPLIT }, { ...base, id: id + '-out', source: 'coastOut', minzoom: SPLIT }, { ...base, id: id + '-hi', source: 'coastHi', minzoom: SPLIT }] : [{ ...base, id, source: 'coast' }];
 const landVariants = base => OC ? [{ ...base, id: 'land', source: 'land', maxzoom: SPLIT }, { ...base, id: 'land-out', source: 'landOut', minzoom: SPLIT }, { ...base, id: 'land-hi', source: 'landHi', minzoom: SPLIT }] : [{ ...base, id: 'land', source: 'land' }];
@@ -822,7 +834,7 @@ function osmLabels() {
   if (OSMD.green) L.push({ id: 'o-green-lab', type: 'symbol', source: 'o-green', minzoom: 13.2, filter: ['has', 'n'], layout: { 'text-field': ['get', 'n'], 'text-font': ['Noto Sans Italic'], 'text-size': 12, 'text-max-width': 8, 'symbol-placement': 'point' }, paint: { 'text-color': '#3f5a26', 'text-halo-color': 'rgba(240,244,228,.9)', 'text-halo-width': 1.2 } });
   if (OSMD.roads) {
     L.push({ id: 'o-road-lab', type: 'symbol', source: 'o-roads', filter: ['all', ['has', 'n'], ['step', ['zoom'], isC('__'), 12, isC('pr', 'se'), 13.5, isC('pr', 'se', 'te', 'mi'), 15, isC('pr', 'se', 'te', 'mi', 'sv', 'pa')]], layout: { 'symbol-placement': 'line', 'text-field': ['get', 'n'], 'text-font': ['Noto Sans Regular'], 'text-size': ['interpolate', ['linear'], ['zoom'], 12, 10.5, 16, 13], 'symbol-spacing': 280, 'text-max-angle': 30 }, paint: { 'text-color': c.roadText || '#5a4a35', 'text-halo-color': 'rgba(255,250,240,.95)', 'text-halo-width': 1.4 } });
-    L.push({ id: 'o-road-ref', type: 'symbol', source: 'o-roads', minzoom: 8.5, filter: ['all', ['has', 'r'], isC('mw', 'tr')], layout: { 'symbol-placement': 'line', 'text-field': ['get', 'r'], 'text-font': ['Noto Sans Medium'], 'text-size': 11, 'symbol-spacing': 420, 'text-rotation-alignment': 'viewport', 'text-padding': 6 }, paint: { 'text-color': '#fff', 'text-halo-color': '#b8661c', 'text-halo-width': 3 } });
+    L.push({ id: 'o-road-ref', type: 'symbol', source: 'o-roads', minzoom: 8.5, filter: ['all', ['has', 'r'], isC('mw', 'tr'), ['!', ['in', 'Express', ['get', 'r']]]], layout: { 'symbol-placement': 'line', 'text-field': ['get', 'r'], 'text-font': ['Noto Sans Medium'], 'text-size': 11, 'symbol-spacing': 420, 'text-rotation-alignment': 'viewport', 'text-padding': 6 }, paint: { 'text-color': '#fff', 'text-halo-color': '#b8661c', 'text-halo-width': 3 } });
   }
   if (OSMD.parking) L.push({ id: 'o-park-p', type: 'circle', source: 'o-parking', minzoom: 14.2, paint: { 'circle-radius': 8, 'circle-color': '#2f6ea8', 'circle-stroke-color': '#fff', 'circle-stroke-width': 1.5 } },
     { id: 'o-park-t', type: 'symbol', source: 'o-parking', minzoom: 14.2, layout: { 'text-field': 'P', 'text-font': ['Noto Sans Medium'], 'text-size': 11, 'text-allow-overlap': true }, paint: { 'text-color': '#fff' } });
@@ -838,17 +850,19 @@ function applyMapTheme(night) {
   if (!map?.isStyleLoaded()) return; const c = night ? MAPC.night : MAPC.day;
   for (const id of ['lab-island', 'lab-city', 'lab-hood']) if (map.getLayer(id)) { map.setPaintProperty(id, 'text-color', c.lab); map.setPaintProperty(id, 'text-halo-color', c.labHalo); }
   if (map.getLayer('lab-water')) { map.setPaintProperty('lab-water', 'text-color', c.water); map.setPaintProperty('lab-water', 'text-halo-color', c.waterHalo); }
-  for (const id of LAND_IDS) if (map.getLayer(id)) map.setPaintProperty(id, 'fill-color', getComputedStyle(document.documentElement).getPropertyValue('--land').trim());
   const set = (id, p, v) => { if (map.getLayer(id)) map.setPaintProperty(id, p, v); };
+  for (const id of [...LAND_IDS, 'x-land']) set(id, 'fill-color', c.land);
+  set('sea', 'background-color', c.sea); for (const id of ['shore', 'shore-out', 'shore-hi', 'x-edge']) set(id, 'line-color', c.shore);
+  set('x-minor', 'line-color', c.major); set('x-major', 'line-color', c.motor); set('x-motor', 'line-color', c.motor);
   set('o-road-minor', 'line-color', c.road); set('o-case-minor', 'line-color', c.roadCase); set('o-path', 'line-color', c.path); set('o-rail', 'line-color', c.rail);
-  set('o-road-major', 'line-color', night ? '#6b6b5a' : '#fbe6b2'); set('o-road-motor', 'line-color', night ? '#7a6a4f' : '#f3c07a');
+  set('o-road-major', 'line-color', c.major); set('o-road-motor', 'line-color', c.motor);
   set('o-green', 'fill-color', ['match', ['get', 'k'], 'beach', night ? '#3a3a30' : '#efe1bd', 'wood', night ? '#25392b' : '#bccb98', c.park]);
   set('o-bldg', 'fill-color', night ? '#33424a' : '#d8cbb3'); set('o-road-lab', 'text-color', night ? '#c9d6dc' : '#5a4a35'); set('o-road-lab', 'text-halo-color', night ? 'rgba(20,32,38,.9)' : 'rgba(255,250,240,.95)');
 }
 function initMap() {
   const ok = window.maplibregl && (() => { try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch { return false; } })();
   if (!ok) return initSvgMap('MapLibre or WebGL unavailable');
-  const css = getComputedStyle(document.documentElement);
+  const C0 = MAPC.day;
   // Label fonts are embedded (trimmed to the characters in use) and served to MapLibre through a local protocol,
   // because the artifact viewer blocks outside font and tile requests.
   const GLY = {}; for (const [k, b64] of Object.entries(DATA.glyphs || {})) { const bin = atob(b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); GLY[k] = u.buffer; }
@@ -858,29 +872,31 @@ function initMap() {
     const fs = decodeURIComponent(m[1]).split(',')[0]; return { data: m[2] === '0' ? (GLY[fs] || GLY['Noto Sans Regular']).slice(0) : new ArrayBuffer(0) }; }); }
   try {
     map = new maplibregl.Map({
-      container: 'map', center: CONFIG.map.center, zoom: innerWidth < 600 ? 10.0 : CONFIG.map.zoom, minZoom: 8, maxZoom: 17, attributionControl: false,
-      cooperativeGestures: matchMedia('(pointer: coarse)').matches, dragRotate: false, pitchWithRotate: false,
-      maxBounds: [[-122.95, 47.05], [-121.95, 48.15]],
-      style: { version: 8, ...(hasGlyphs ? { glyphs: 'emb://glyphs/{fontstack}/{range}.pbf' } : {}), transition: { duration: reduced ? 0 : 900, delay: 0 }, sources: { land: { type: 'geojson', data: OC ? OC.land : landFC }, coast: { type: 'geojson', data: OC ? OC.coast : coastFC }, places: { type: 'geojson', data: DATA.places || { type: 'FeatureCollection', features: [] } }, ...osmSources() },
+      container: 'map', center: CONFIG.map.center, zoom: innerWidth < 600 ? 9 : CONFIG.map.zoom, minZoom: 7.2, maxZoom: 17, attributionControl: false,
+      dragRotate: false, pitchWithRotate: false, // one finger moves the map, two fingers zoom, like every other phone map
+      maxBounds: OUT ? [[-125.9, 45.8], [-118.9, 49.6]] : [[-122.8, 47.18], [-122.1, 48.0]],
+      style: { version: 8, ...(hasGlyphs ? { glyphs: 'emb://glyphs/{fontstack}/{range}.pbf' } : {}), transition: { duration: reduced ? 0 : 900, delay: 0 }, sources: { land: { type: 'geojson', data: OC ? OC.land : landFC }, coast: { type: 'geojson', data: OC ? OC.coast : coastFC }, places: { type: 'geojson', data: DATA.places || { type: 'FeatureCollection', features: [] } }, ...osmSources(), ...outerSources() },
         layers: [
-          { id: 'sea', type: 'background', paint: { 'background-color': css.getPropertyValue('--sea').trim() || '#1d5d7e' } },
-          ...[['low', '#6f8a3a'], ['mid', '#d9913c'], ['high', '#cfc3a6']].flatMap(([z, c]) => shoreVariants('zone-' + z, { type: 'line', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': c, 'line-width': 0 } })),
-          ...landVariants({ type: 'fill', paint: { 'fill-color': css.getPropertyValue('--land').trim() || '#e8dcc6' } }),
+          { id: 'sea', type: 'background', paint: { 'background-color': C0.sea } },
+          ...outerLayers(C0),
+          ...[['low', '#6f8a3a'], ['mid', '#d9913c'], ['high', '#cfc3a6']].flatMap(([z, c]) => shoreVariants('zone-' + z, { type: 'line', layout: { 'line-join': 'round', 'line-cap': 'round' }, paint: { 'line-color': c, 'line-width': 0, 'line-opacity': ['interpolate', ['linear'], ['zoom'], 12, 0, 13.2, 1] } })),
+          ...landVariants({ type: 'fill', paint: { 'fill-color': C0.land } }),
           ...osmUnder(),
           ...shoreVariants('shore', { type: 'line', paint: { 'line-color': '#9c8664', 'line-width': ['interpolate', ['linear'], ['zoom'], 9, .5, 15, 1.4] } }),
           ...osmOver(),
-          ...(hasGlyphs ? labelLayers() : [])
+          ...(hasGlyphs ? [...outerLabels(), ...labelLayers()] : [])
         ] }
     });
   } catch (e) { return initSvgMap('Map failed to start'); }
   if (innerWidth >= 760) map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
   map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: DATA.mapAttrib || 'Coastline: GSHHG (Wessel and Smith, NOAA), stylized' }), 'top-right');
+  map.touchZoomRotate.disableRotation();
   map.on('error', e => { if (e?.sourceId === 'omt') S.tilesStatus = 'failed'; });
   for (const s of CONFIG.spots) { const el = markerEl(s); markers[s.id] = { el, m: new maplibregl.Marker({ element: el }).setLngLat([s.lon, s.lat]).addTo(map) }; }
-  map.on('load', () => { render('map'); probeTiles(); document.querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show'); });
-  map.on('zoomend', recluster); map.on('moveend', recluster);
+  map.on('load', () => { applyMapTheme(darkMode.matches); render('map'); probeTiles(); document.querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show'); });
+  map.on('move', () => { if (!recluster.q) recluster.q = requestAnimationFrame(() => { recluster.q = 0; recluster(); }); });
+  darkMode.addEventListener?.('change', e => applyMapTheme(e.matches));
   map.on('click', e => { if (!e.originalEvent?.target?.closest?.('.mk')) mapTap(); });
-  const lab = () => $('map').classList.toggle('labels', map.getZoom() >= (innerWidth >= 760 ? 10.3 : 11)); map.on('zoomend', lab); map.on('load', lab);
 }
 // Optional detail layer from OpenFreeMap vector tiles. Only added if the TileJSON is reachable (blocked inside sandboxes).
 async function probeTiles() {
@@ -917,54 +933,56 @@ function renderMapState() {
     const z = zoneWidths(h);
     if (map?.isStyleLoaded()) for (const k of ['low', 'mid', 'high']) for (const id of zoneIds(k)) if (map.getLayer(id)) map.setPaintProperty(id, 'line-width', bandWidth(z[k]));
     if (svgMap) $('svgBand').setAttribute('stroke-width', (z.low / 40).toFixed(2));
-    mapTimeText(h);
+    renderChooser();
   }
   const sp = S.species ? Object.fromEntries(CONFIG.spots.map(s => [s.id, (S.cr[s.id]?.data || sampleCreatures(s.id)).find(c => c.id === S.species)?.L || 0])) : null;
   const spMax = sp ? Math.max(...Object.values(sp)) : 0;
   for (const s of CONFIG.spots) {
     const mk = markers[s.id]; if (!mk) continue;
     const ps = pinState(s.id);
-    mk.el.className = 'mk pin ' + ps.k + (S.sel === s.id ? ' sel' : '') + (ps.live ? ' live' : '') + (sp ? (sp[s.id] > 0 && sp[s.id] >= spMax * .6 ? ' sp' : ' dim') : '') + (LEARN.P.fav.includes(s.id) ? ' fav' : '');
-    mk.el.innerHTML = `${PIN[ps.k]}<span class="nm">${esc(shortName(s))}<small>${PINWORD[ps.k]}</small></span>`;
-    mk.el.setAttribute('aria-label', `${s.name}: ${PINWORD[ps.k].toLowerCase()} for the ${lowLabel()}${sp ? `. ${CBY[S.species].name}: ${likeWord(sp[s.id]).toLowerCase()}` : ''}`);
+    mk.el.className = 'mk pin ' + ps.k + (S.sel === s.id ? ' sel' : '') + (sp ? (sp[s.id] > 0 && sp[s.id] >= spMax * .6 ? ' sp' : ' dim') : '') + (LEARN.P.fav.includes(s.id) ? ' fav' : '');
+    mk.k = ps.k; mk.el.innerHTML = `${PIN[ps.k]}<span class="nm">${esc(shortName(s))}</span>`;
+    mk.el.setAttribute('aria-label', `${s.name}: ${pinWord(ps.k).toLowerCase()} for the ${lowLabel()}${sp ? `. ${CBY[S.species].name}: ${likeWord(sp[s.id]).toLowerCase()}` : ''}`);
   }
-  for (const g of Object.values(gemMarkers)) g.el.hidden = !S.showGems;
   recluster();
 }
-function addGemMarkers() {
-  for (const g of S.gems.data) {
-    const el = document.createElement('button'); el.className = 'mk gem'; el.innerHTML = `<span>${g.score}</span>`; el.setAttribute('aria-label', `Hidden gem candidate ${g.name}, underreported score ${g.score}, unverified`);
-    el.addEventListener('click', e => { e.stopPropagation(); openGem(g); }); el.hidden = !S.showGems;
-    if (map) gemMarkers[g.id] = { el, m: new maplibregl.Marker({ element: el }).setLngLat([g.lon, g.lat]).addTo(map) };
-  }
-}
-// Screen-space clustering so nearby pins (Alki has three) never cover each other. Tap a cluster to zoom in.
-const clusterPool = [];
+// Nearby pins merge into one numbered bubble so they never cover each other. Tap a bubble to zoom in.
+// Names appear beside pins wherever there is room, best beaches first.
+const clusterPool = [], PRANK = ['great', 'good', 'poor', 'none', 'closed'];
 function recluster() {
   if (!map) return;
   const pts = CONFIG.spots.map(s => ({ s, p: map.project([s.lon, s.lat]) })), used = new Set(), groups = [];
   for (const a of pts) { if (used.has(a.s.id)) continue; const g = [a]; used.add(a.s.id);
-    for (const b of pts) if (!used.has(b.s.id) && Math.hypot(a.p.x - b.p.x, a.p.y - b.p.y) < 44) { g.push(b); used.add(b.s.id); }
+    for (const b of pts) if (!used.has(b.s.id) && Math.hypot(a.p.x - b.p.x, a.p.y - b.p.y) < 36) { g.push(b); used.add(b.s.id); }
     groups.push(g); }
-  let k = 0;
+  let k = 0; const boxes = [], solos = [], hit = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
   for (const g of groups) {
-    const solo = g.length === 1;
-    for (const x of g) markers[x.s.id].el.style.visibility = solo ? '' : 'hidden';
-    if (solo) continue;
+    const solo = g.length === 1, x = g.reduce((a, q) => a + q.p.x, 0) / g.length, y = g.reduce((a, q) => a + q.p.y, 0) / g.length;
+    boxes.push([x - 17, y - 17, x + 17, y + 17]);
+    for (const q of g) markers[q.s.id].el.style.visibility = solo ? '' : 'hidden';
+    if (solo) { solos.push(g[0]); continue; }
     const c = clusterPool[k] || (clusterPool[k] = makeCluster()); k++;
-    const lon = g.reduce((a, x) => a + x.s.lon, 0) / g.length, lat = g.reduce((a, x) => a + x.s.lat, 0) / g.length;
-    const order = ['great', 'good', 'poor', 'closed', 'none'], best = g.map(x => pinState(x.s.id).k).sort((a, b) => order.indexOf(a) - order.indexOf(b))[0];
-    c.ids = g.map(x => x.s.id); c.m.setLngLat([lon, lat]); c.el.hidden = false;
-    c.el.className = 'mk clu ' + best + (g.some(x => x.s.id === S.sel) ? ' sel' : ''); c.el.innerHTML = `${PIN[best]}<b>${g.length}</b><small>beaches</small>`;
-    c.el.setAttribute('aria-label', `${g.length} beaches here: ${g.map(x => x.s.name).join(', ')}. Best is ${PINWORD[best].toLowerCase()}. Zoom in`);
+    const best = g.map(q => markers[q.s.id].k || 'poor').sort((a, b) => PRANK.indexOf(a) - PRANK.indexOf(b))[0];
+    c.ids = g.map(q => q.s.id); c.m.setLngLat([g.reduce((a, q) => a + q.s.lon, 0) / g.length, g.reduce((a, q) => a + q.s.lat, 0) / g.length]); c.el.hidden = false;
+    c.el.className = 'mk clu ' + best + (g.some(q => q.s.id === S.sel) ? ' sel' : ''); c.el.innerHTML = `<span class="pi">${g.length}</span>`;
+    c.el.setAttribute('aria-label', `${g.length} beaches here: ${g.map(q => q.s.name).join(', ')}. Zoom in`);
   }
   for (; k < clusterPool.length; k++) clusterPool[k].el.hidden = true;
+  const vw = map.getContainer().clientWidth;
+  for (const q of solos.sort((a, b) => (b.s.id === S.sel) - (a.s.id === S.sel) || PRANK.indexOf(markers[a.s.id].k) - PRANK.indexOf(markers[b.s.id].k))) {
+    const el = markers[q.s.id].el, w = shortName(q.s).length * 7.1 + 18, { x, y } = q.p;
+    const R = [x + 15, y - 12, x + 17 + w, y + 12], L = [x - 17 - w, y - 12, x - 15, y + 12], free = b => b[0] > 2 && b[2] < vw - 2 && !boxes.some(o => !(o[0] === x - 17 && o[1] === y - 17) && hit(b, o));
+    const side = free(R) ? 'r' : free(L) ? 'l' : ''; if (side) boxes.push(side === 'r' ? R : L);
+    el.dataset.nm = side;
+  }
 }
 function makeCluster() {
   const el = document.createElement('button'); el.type = 'button'; el.className = 'mk clu'; const c = { el, ids: [] };
-  el.addEventListener('click', e => { e.stopPropagation(); const ss = c.ids.map(id => SPOT[id]);
-    map.fitBounds([[Math.min(...ss.map(s => s.lon)), Math.min(...ss.map(s => s.lat))], [Math.max(...ss.map(s => s.lon)), Math.max(...ss.map(s => s.lat))]], { padding: 140, maxZoom: 15.5, duration: reduced ? 0 : 900 }); });
+  el.addEventListener('click', e => { e.stopPropagation(); fitTo(c.ids.map(id => SPOT[id]), { pad: 60, maxZoom: 15.5 }); });
   c.m = new maplibregl.Marker({ element: el }).setLngLat(CONFIG.map.center).addTo(map); return c;
 }
+function fitTo(ss, { pad = 40, maxZoom = 13, dur = 800 } = {}) {
+  if (!map || !ss.length) return; const x = ss.map(s => s.lon), y = ss.map(s => s.lat);
+  map.fitBounds([[Math.min(...x), Math.min(...y)], [Math.max(...x), Math.max(...y)]], { padding: { top: pad + (wide() ? 50 : 64), bottom: pad, left: pad, right: pad + (wide() ? 40 : 20) }, maxZoom, duration: reduced ? 0 : dur });
+}
 function flyTo(spot, zoom = 14) { if (map) map.flyTo({ center: [spot.lon, spot.lat], zoom: Math.max(zoom, map.getZoom() > 15 ? map.getZoom() : 0), duration: reduced ? 0 : 1100 }); }
-function fitAll() { if (map) map.fitBounds([[-122.58, 47.23], [-122.28, 47.97]], { padding: 30, duration: reduced ? 0 : 1000 }); }

@@ -2,7 +2,7 @@
 # Usage: python3 tools/build.py <workDir> <outDir>
 #   workDir holds live.json (from tools/live_build.py) and, when refreshed, official.json and obs.json.
 #   Anything missing in workDir falls back to data/seed.
-import json, os, shutil, sys, time, html
+import json, os, re, shutil, sys, time, html
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORK, OUT = sys.argv[1], sys.argv[2]
@@ -66,6 +66,20 @@ with open(os.path.join(OUT, '404.html'), 'w') as f:
     f.write('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
             '<title>Page not found</title><meta http-equiv="refresh" content="0; url=/"></head>'
             '<body><p>That page does not exist. <a href="/">Go to the tide map</a>.</p></body></html>\n')
+beaches = re.findall(r"\{ id: '([\w-]+)', name: '([^']+)', area: '([^']+)'", src('app.js'))
+assert len(beaches) == len(DATA['spots']), 'every beach needs a page'
+for bid, name, area in beaches:  # findatidepool.com/lincoln/ : link previews name the beach, then the page opens it in the site
+    t, u = f'Tide pools at {name}', f'{SITE}{bid}/'
+    d = f'When to go tide pooling at {name} ({area}): the next good low tides, day and night, what you might see, and how to get there.'
+    os.makedirs(os.path.join(OUT, bid), exist_ok=True)
+    with open(os.path.join(OUT, bid, 'index.html'), 'w') as f:
+        f.write(f'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{html.escape(t)} · Find a Tide Pool</title>'
+                f'<meta name="description" content="{html.escape(d)}"><link rel="canonical" href="{u}"><meta property="og:type" content="website"><meta property="og:url" content="{u}">'
+                f'<meta property="og:site_name" content="Find a Tide Pool"><meta property="og:title" content="{html.escape(t)}"><meta property="og:description" content="{html.escape(d)}">'
+                f'<meta property="og:image" content="{SITE}og.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image">'
+                f'<link rel="apple-touch-icon" href="{SITE}apple-touch-icon.png"><style>body{{margin:0;min-height:100vh;display:grid;place-items:center;background:#0c3a52;color:#eef6f8;font:18px/1.5 system-ui,sans-serif;text-align:center;padding:24px}}a{{color:#f2a65a}}</style>'
+                f"<script>var t=location.hash.slice(1);location.replace('/#{bid}'+(/^\\d+$/.test(t)?'@'+t:''))</script></head>"
+                f'<body><main><h1>{html.escape(t)}</h1><p>{html.escape(d)}</p><p><a href="/#{bid}">See the next low tides</a></p></main></body></html>\n')
 for name in os.listdir(os.path.join(ROOT, 'site')):  # static files: link preview image, home screen icon
     shutil.copy(os.path.join(ROOT, 'site', name), os.path.join(OUT, name))
 with open(os.path.join(OUT, 'robots.txt'), 'w') as f:
