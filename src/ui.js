@@ -89,6 +89,31 @@ const areaOf = s => s.area.split(', ').pop();
 const miles = s => S.loc ? km(S.loc, [s.lat, s.lon]) * .6214 : null;
 const milesTxt = s => { const m = miles(s); return m == null ? '' : m < 10 ? `${m.toFixed(1)} mi` : `${Math.round(m)} mi`; };
 
+// ---------- Weather: the same icon and words wherever a low tide appears ----------
+const WXI = (() => {
+  const cloud = y => `<path transform="translate(0 ${y})" d="M7 18.4a4.1 4.1 0 0 1-.6-8.1 5.7 5.7 0 0 1 11-1 4.6 4.6 0 0 1 .2 9.1z" class="c"/>`, sun = (x, y, r) => `<g class="s"><circle cx="${x}" cy="${y}" r="${r}"/>${[...Array(8)].map((_, i) => { const a = i * Math.PI / 4, q = n => `${(x + n * Math.cos(a)).toFixed(1)} ${(y + n * Math.sin(a)).toFixed(1)}`; return `<path d="M${q(r + 1.6)}L${q(r + 3.6)}"/>`; }).join('')}</g>`;
+  const moonP = (x, y, k) => `<path class="m" transform="translate(${x} ${y}) scale(${k})" d="M14 3.2A9 9 0 1 0 20.8 15 7.4 7.4 0 0 1 14 3.2z"/>`, drops = l => l.map(([x, y]) => `<path class="d" d="M${x} ${y}l-1.3 3.4"/>`).join('');
+  return { sun: sun(12, 12, 4.6), moon: moonP(0, 0, 1), psun: sun(16, 8, 3.4) + cloud(2.4), pmoon: moonP(9, .5, .6) + cloud(2.4), cloud: cloud(-1), drizzle: cloud(-3.6) + drops([[9.6, 17.8], [15, 17.8]]), rain: cloud(-4.6) + drops([[7.6, 16.4], [12.2, 16.4], [16.8, 16.4], [9.4, 20], [14, 20]]),
+    snow: cloud(-4.2) + '<g class="d"><path d="M8 17.6v3.4M6.5 18.4l3 1.8M9.5 18.4l-3 1.8M15 17.6v3.4M13.500 18.4l3 1.8M16.500 18.4l-3 1.8"/></g>' };
+})();
+const wxIcon = (k, sz = 20) => `<svg class="wi" width="${sz}" height="${sz}" viewBox="0 0 24 24" aria-hidden="true">${WXI[k] || ''}</svg>`;
+const CAM = '<svg class="wi cam" width="28" height="28" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.500 6.500 10 4.500h4l1.500 2H19a1.800 1.800 0 0 1 1.800 1.800v9A1.800 1.800 0 0 1 19 19.100H5a1.800 1.800 0 0 1-1.800-1.800v-9A1.800 1.800 0 0 1 5 6.500z" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/><circle cx="12" cy="12.6" r="3.4" fill="none" stroke="currentColor" stroke-width="1.9"/></svg>';
+const windWord = x => x < 7 ? 'calm' : x < 13 ? 'light wind' : x < 20 ? 'breezy' : 'windy';
+const wxWord = x => x.pop >= 30 && x.snow ? (x.pop >= 60 ? 'Rain or snow likely' : 'Chance of rain or snow') : x.pop >= 60 ? (x.rate != null && x.rate < .5 ? 'Light rain likely' : x.rate >= 2.5 ? 'Heavy rain likely' : 'Rain likely') : x.pop >= 30 ? 'Chance of rain' : x.pop >= 15 ? 'Mostly dry' : x.sky < 30 ? 'Dry and clear' : x.sky < 70 ? 'Dry, some clouds' : 'Dry and cloudy';
+const wxPct = x => x.pop < 15 ? 'Dry' : `${x.pop}% rain`;
+const wxMini = (w, sz = 18) => w?.wx ? `${wxIcon(w.wx.icon, sz)}<span class="${w.wx.pop >= 60 ? 'wet' : ''}">${wxPct(w.wx)}</span>` : '';
+const wxDue = t => { const e = forecastEnd(); return e ? Math.max(Date.now(), t - (e - NWS.fetchedAt)) : 0; }; // when the forecast will reach this low
+const PHOTO_TIP = { rain: w => `${w.wx.pop >= 60 ? 'Raindrops' : 'If it rains, drops'} ${w.light === 'night' ? 'catch your light and ' : ''}speckle the water. Bring a cloth for the lens.`, wind: () => 'Wind ripples the water, so pools look blurry.', murk: () => 'The water may still be a little cloudy from recent rain.', glare: () => 'Bright sun glares off the water. Shade the pool with your body.' };
+const photoTip = w => { const f = photoAt(w); return PHOTO_TIP[f.why]?.(w) || (w.light === 'night' ? 'Hold your light off to the side so it doesn\'t bounce back.' : w.light === 'twilight' ? 'Soft light. Bring a flashlight for the pools.' : 'Clouds cut the glare on the water.'); };
+function wxBox(w) { // the weather and what it does to photos, right beside the time
+  const x = w.wx; if (!x) { const d = wxDue(w.low.t); return `<div class="wxb"><div class="wxr"><span class="wq" aria-hidden="true">?</span><div><b>No forecast yet</b><small>${d ? `Rain and wind show up here around ${date(d)}.` : 'The weather could not be loaded.'}</small></div></div></div>`; }
+  const f = photoAt(w);
+  return `<div class="wxb"><div class="wxr">${wxIcon(x.icon, 38)}<div><b>${wxWord(x)}</b><small>${x.pop}% chance${x.pop < 30 ? ' of rain' : ''} · ${x.temp}° · ${windWord(x.wind)}, ${x.wind} mph${x.gust > x.wind + 10 ? `, gusts ${Math.round(x.gust)}` : ''}</small></div></div>
+    <div class="wxr ph ${f.k}">${CAM}<div><b>${f.word}</b><small>${photoTip(w)}</small></div></div></div>`;
+}
+const isWet = w => w?.wx?.pop >= 40, isDry = w => w?.wx && w.wx.pop <= 25;
+const altBtn = (w, lead, attr) => `<button class="alt" ${attr}>${w.wx ? wxIcon(w.wx.icon, 24) : dayIcon(w.light)}<span><b>${lead}</b>${dayShort(w.low.t)}, ${time(w.low.t)}${w.wx ? ` · ${wxPct(w.wx)}` : ''}</span><span class="chev" aria-hidden="true">›</span></button>`;
+
 // ---------- Pins ----------
 const PI = (d, sz = 18) => `<span class="pi"><svg width="${sz}" height="${sz}" viewBox="0 0 20 20" aria-hidden="true">${d}</svg></span>`;
 const WAVE_P = PI('<path d="M3 11c2.3 0 2.3-2.2 4.6-2.2S9.9 11 12.2 11s2.3-2.2 4.8-2.2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>', 16);
@@ -112,20 +137,29 @@ const pinState = id => ({ k: kindOf(windowAt(id, S.lowT)) });
 const rateK = k => ({ great: 'g', good: 'm', poor: 'l', none: 'l', closed: 'closed' })[k];
 
 // ---------- Lows: one low is "picked" at a time, and every screen talks about it ----------
-const inWhen = w => S.when === 'any' || (S.when === 'day' ? w.light !== 'night' : w.light !== 'day');
+const PARTS = [['am', 'Morning', 'before noon', 4, 12], ['pm', 'Afternoon', 'noon to 5', 12, 17], ['eve', 'Evening', '5 to 9', 17, 21], ['late', 'Late', 'after 9', 21, 28]];
+const PT = Object.fromEntries(PARTS.map(p => [p[0], p])), dayOf = t => dayKey(nightT(t));
+const dayT = (k, h = 12) => laDate(Math.floor(k / 1e4), Math.floor(k / 100) % 100, k % 100, h); // a day key back to a time on that day
+const horizonT = () => Date.now() + CONFIG.horizonDays * DAY;
+const isFree = () => S.free.days.length > 0 || S.free.parts.length > 0;
+const farDays = () => [...new Set([...S.free.days, ...S.xd])].filter(k => dayT(k, 27) > horizonT());
+const partSpans = k => (S.free.parts.length ? S.free.parts : ['all']).map(q => q === 'all' ? [dayT(k, 4), dayT(k, 28)] : [dayT(k, PT[q][3]), dayT(k, PT[q][4])]);
+const overlap = (a, b, sp) => sp.reduce((n, [x, y]) => n + Math.max(0, Math.min(b, y) - Math.max(a, x)), 0);
+const partFits = (a, b, k) => !S.free.parts.length || overlap(a, b, partSpans(k)) >= Math.min(45 * MIN, (b - a) * .8); // at least 45 minutes of the visit falls in the time they have
+function fits(g) { const w = g.best, k = dayOf(w.low.t), v = visit(w.spot, w); return (!S.free.days.length || S.free.days.includes(k)) && partFits(v.a, v.b, k); }
 function groupsOf(ws) { // beaches that share one tide (within 3 h) form a group; best first inside each
   const gs = []; for (const w of ws.slice().sort((a, b) => a.low.t - b.low.t)) { const g = gs.find(g => Math.abs(g.t0 - w.low.t) < 3 * HOUR); if (g) g.ws.push(w); else gs.push({ t0: w.low.t, ws: [w] }); }
   for (const g of gs) { g.ws.sort((a, b) => b.pscore - a.pscore); g.best = g.ws.find(w => w.openFrac > 0) || g.ws[0]; g.t = g.best.low.t; g.open = g.ws.filter(w => w.openFrac > 0); }
   return gs;
 }
-const allLows = () => groupsOf(upcoming());
-const lows = () => { const gs = allLows(); return S.when === 'any' ? gs : gs.filter(g => inWhen(g.best)); };
-function bestLow(gs = lows()) { // the best low of the next 7 days (the earlier one wins a tie), else of the next 14
-  const open = gs.filter(g => g.open.length), use = open.length ? open : gs, wk = use.filter(g => g.t <= Date.now() + 7 * DAY);
-  return (wk.length ? wk : use).slice().sort((a, b) => b.best.pscore - a.best.pscore || a.t - b.t)[0] || null;
+const allLows = () => groupsOf(S.wins.filter(w => w.b >= Date.now()));
+const lows = () => allLows().filter(g => isFree() ? fits(g) : g.t <= horizonT()); // the lows that fit the time someone has
+function bestLow(gs = lows(), week = !S.free.days.length) { // the best of the next 7 days (the earlier one wins a tie), else of all of them
+  const open = gs.filter(g => g.open.length), use = open.length ? open : gs, wk = week ? use.filter(g => g.t <= Date.now() + 7 * DAY) : [];
+  const rank = g => g.best.pscore - (g.best.wx || g.t > horizonT() ? 0 : 4); // a known forecast wins a near tie
+  return (wk.length ? wk : use).slice().sort((a, b) => rank(b) - rank(a) || a.t - b.t)[0] || null;
 }
 const curLow = () => allLows().sort((a, b) => Math.abs(a.t - S.lowT) - Math.abs(b.t - S.lowT))[0] || null;
-const pick = () => bestLow()?.best || bestLow(allLows())?.best || null;
 function setT(t) { S.t = t; render('t'); }              // the time slider on a beach page
 function setLow(t) { S.lowT = S.t = t; render('t', 'map', 'panel'); } // the low every screen shows
 function lowLabel() { const g = curLow(); return g ? `${relDay(g.t)} ${time(g.t)} low` : 'next low'; }
@@ -184,7 +218,7 @@ function titleOf() {
   const site = 'Find a Tide Pool';
   if (V.v === 'spot') { const w = spotW(V.id); return `${SPOT[V.id].name}${w ? `: low tide ${dayShort(w.low.t)}, ${time(w.low.t)}` : ''} · ${site}`; }
   if (V.v === 'herelist') return `Sea life at ${SPOT[V.id].name} · ${site}`; if (V.v === 'animal') return `${CBY[V.id].name} · ${site}`;
-  return V.v === 'page' ? `${PAGES[V.p]} · ${site}` : ({ when: `When to go · ${site}`, map: `Beach map · ${site}`, animals: `What you can see · ${site}` })[V.v] || `${site} · Seattle low tides, Mukilteo to Tacoma`;
+  return V.v === 'page' ? `${PAGES[V.p]} · ${site}` : ({ when: `When are you free? · ${site}`, map: `Beach map · ${site}`, animals: `What you can see · ${site}` })[V.v] || `${site} · Seattle low tides, Mukilteo to Tacoma`;
 }
 function wantAnimals(id) { if (!S.cr[id]) creaturesAdapter.fetch(id).then(env => { S.cr[id] = env; S.viewKey = null; render('panel', 'map'); }); }
 function openSpot(id, t, opts = {}) { // the full page for one beach
@@ -244,7 +278,7 @@ function bindSheet() {
 const wxKey = () => Object.values(S.wx).map(e => e?.status).join();
 function keyOf() {
   const low = () => { const g = curLow(); return g ? g.t + ':' + g.ws.map(w => w.spot.id + w.pscore + w.openFrac).join() : ''; };
-  if (V.v === 'when') return ['when', S.when, S.more, S.lowT, wxKey(), lows().map(g => g.t + '' + g.best.spot.id + g.best.pscore).join()];
+  if (V.v === 'when') return ['when', JSON.stringify(S.free), S.more, dayOf(Date.now()), wxKey(), allLows().map(g => g.t + '' + g.best.spot.id + g.best.pscore + g.best.wx?.pop).join()];
   if (V.v === 'map') return ['map', low(), S.sort, !!S.loc, S.showClosed, V.animal, LEARN.P.fav.join()];
   if (V.v === 'spot') { const w = spotW(V.id); return ['spot', V.full, w && [w.low.t, w.pscore, w.openFrac].join(), S.cr[V.id]?.status, LEARN.isFav(V.id), wxKey(), LEARN.level()]; }
   if (V.v === 'herelist') return ['herelist', S.crFilter, S.crAll, S.cr[V.id]?.status, LEARN.P.watch.join()];
@@ -257,9 +291,9 @@ function renderPanel(d, all) {
   const pv = $('pv'); if (!S.tides) { if (!pv.innerHTML) pv.innerHTML = '<div class="mhead" data-peek><h2>Working out the tides…</h2></div>'; return; }
   const key = keyOf().join('|');
   if (key !== S.viewKey) {
-    const y = pv.scrollTop, openD = [...pv.querySelectorAll('details[open]')].map(x => x.id), same = S.viewKey != null; S.viewKey = key;
+    const fe = document.activeElement, fk = pv.contains(fe) ? ['day', 'part', 'free'].map(k => fe.dataset[k] != null && `[data-${k}="${fe.dataset[k]}"]`).find(Boolean) : null, y = pv.scrollTop, openD = [...pv.querySelectorAll('details[open]')].map(x => x.id), same = S.viewKey != null; S.viewKey = key;
     pv.innerHTML = V.v === 'when' ? viewWhen() : V.v === 'map' ? viewMap() : V.v === 'spot' ? viewSpot(V.id) : V.v === 'herelist' ? viewHere(V.id) : V.v === 'animals' ? viewAnimals() : V.v === 'animal' ? viewAnimal(V.id) : viewPage(V.p);
-    if (same) { for (const id of openD) if (id && $(id)) $(id).open = true; pv.classList.remove('fwd', 'bwd'); pv.scrollTop = y; if (document.body.dataset.shape === 'sheet' && SHEET.d === 'peek') setDetent('peek', { animate: false }); }
+    if (same) { for (const id of openD) if (id && $(id)) $(id).open = true; pv.classList.remove('fwd', 'bwd'); pv.scrollTop = y; if (fk) pv.querySelector(fk)?.focus({ preventScroll: true }); if (document.body.dataset.shape === 'sheet' && SHEET.d === 'peek') setDetent('peek', { animate: false }); }
     if (V.v === 'spot') updateTideBox(); if (V.p === 'tide') drawCurve($('ccurve'), '9447130', Date.now() - 8 * HOUR, Date.now() + 40 * HOUR, { obs: true, t: Date.now() });
     if (V.v === 'spot' && V.full) pv.querySelector('.lchip[aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'center' }), pv.scrollTop = same ? y : 0;
   } else if (V.v === 'spot' && d.has('t')) updateTideBox();
@@ -270,44 +304,104 @@ const shareBtn = () => `<button class="ib" data-share="1" aria-label="Share">${S
 
 // ---------- Home ----------
 function renderHome() {
-  if (!S.tides) return; const g = bestLow(allLows());
-  if (g) $('stNext').textContent = `Best this week: ${dayShort(g.t)}, ${time(g.t)}`;
+  if (!S.tides) return; const g = bestLow(allLows().filter(g => g.t <= horizonT()), true), w = g?.best;
+  $('stBest').hidden = !g; if (g) { $('stBest').dataset.spot = w.spot.id; $('stBest').dataset.t = w.low.t; $('stBest').innerHTML = `${w.wx ? wxIcon(w.wx.icon, 30) : dayIcon(w.light)}<span><small>Best this week</small><b>${dayShort(g.t)}, ${time(g.t)}</b><small>${esc(shortName(w.spot))}${w.wx ? ` · ${wxWord(w.wx).toLowerCase()}, ${w.wx.temp}°` : ''}</small></span><span class="chev" aria-hidden="true">›</span>`; }
   $('stMap').textContent = `${Object.keys(SPOT).length} beaches, Mukilteo to Tacoma`;
 }
 
 // ---------- When ----------
-const WHEN = [['any', 'Any time', ''], ['day', 'Daylight', 'sun'], ['night', 'After dark', 'moon']];
-function farLows(n) { // beyond the 14-day plan, from NOAA's official Seattle table
-  const cut = S.when === 'any' ? -2 : S.when === 'day' ? 0 : -1.5, from = Date.now() + CONFIG.horizonDays * DAY;
-  return (OFF['9447130'] || []).filter(e => e.type === 'L' && e.t > from && e.h <= cut).map(e => ({ ...e, light: lightAt(e.t, 47.6026, -122.3393) })).filter(inWhen).slice(0, n);
+// People arrive knowing when they're free, so this page asks that first and answers with the tide and the weather for those times.
+function setFree(f) {
+  const far = farDays().join(); if (S.free.auto && !f.parts) f = { ...f, parts: [] }; S.free = { ...S.free, auto: 0, ...f }; // "Tonight" sets the hours itself, so a new day drops them S.free.days.sort((a, b) => a - b); S.more = 0; S.xd = [];
+  try { sessionStorage.setItem('free', JSON.stringify(S.free)); } catch { }
+  if (farDays().join() !== far) buildWindows();
+  const g = bestLow() || nearFits()[0]?.g || bestLow(allLows(), true); if (g) S.lowT = S.t = g.t; render('t', 'map', 'panel'); if (wide()) frame();
+}
+try { const f = JSON.parse(sessionStorage.getItem('free')); if (Array.isArray(f?.days) && Array.isArray(f?.parts)) S.free = { days: f.days.filter(k => k >= dayOf(Date.now())), parts: f.parts.filter(p => PT[p]) }; } catch { }
+const today = () => dayOf(Date.now()), addDays = (k, n) => dayKey(dayT(k) + n * DAY);
+function weekend() { const l = [...Array(7)].map((_, i) => addDays(today(), i)).filter(k => /Sat|Sun/.test(la(dayT(k)).wd)); return la(dayT(today())).wd === 'Sun' ? [today()] : l; }
+const same = (a, b) => a.length === b.length && a.every(x => b.includes(x));
+const lowBand = w => rateK(kindOf(w));
+function planner() {
+  const t0 = today(), days = [...Array(14)].map((_, i) => addDays(t0, i)), gs = allLows(), F = S.free, wk = weekend(), extra = F.days.filter(k => !days.includes(k));
+  const cell = (k, i) => {
+    const d = dayT(k), l = gs.filter(g => dayOf(g.t) === k), g = l.filter(g => partFits(visit(g.best.spot, g.best).a, visit(g.best.spot, g.best).b, k)).sort((a, b) => b.best.pscore - a.best.pscore)[0], w = g?.best, on = F.days.includes(k), kk = w && kindOf(w);
+    return `<button class="dcell${w && kk !== 'closed' ? '' : ' no'}" data-day="${k}" aria-pressed="${on}" aria-label="${date(d)}. ${w ? `Low tide ${time(w.low.t)}, ${PW[kk].toLowerCase()}${w.wx ? ', ' + wxWord(w.wx).toLowerCase() : ''}` : 'No good low tide'}"><b>${la(d).d}</b><span>${w?.wx ? wxIcon(w.wx.icon, 22) : ''}</span><i class="${w ? rateK(kk) : ''}"></i></button>`;
+  };
+  return `<section class="plan"><div class="pills2" role="group" aria-label="Days"><button data-free="any" aria-pressed="${!F.days.length}">Any day</button><button data-free="weekend" aria-pressed="${same(F.days, wk)}">This weekend</button><button data-free="later" aria-pressed="${extra.length > 0}">Later dates</button></div>
+    <div class="days" role="group" aria-label="Next 2 weeks">${days.slice(0, 7).map(k => `<small aria-hidden="true">${la(dayT(k)).wd}</small>`).join('')}${days.map(cell).join('')}</div>
+    <p class="key"><span><i class="g"></i>Great</span><span><i class="m"></i>Good</span><span><i class="l"></i>So-so</span><span>Blank: too high or closed</span></p>
+    ${extra.length ? `<div class="xdays">${extra.map(k => `<button data-day="${k}" aria-label="Remove ${date(dayT(k))}">${date(dayT(k))} <span aria-hidden="true">×</span></button>`).join('')}</div>` : ''}
+    <div class="parts" role="group" aria-label="Time of day">${PARTS.map(([k, l, sub]) => `<button data-part="${k}" aria-pressed="${F.parts.includes(k)}"><b>${l}</b><small>${sub}</small></button>`).join('')}</div></section>`;
+}
+// When nothing fits: say how high the water is in the time they have, then offer the closest lows that do work.
+function freeName() {
+  const { days, parts } = S.free, p = parts.length && parts.length < 4 ? PARTS.filter(q => parts.includes(q[0])).map(q => q[0] === 'late' ? 'late evening' : q[1].toLowerCase()).join(' or ') : '';
+  if (days.length !== 1) return days.length ? (days.length <= 3 ? days.map(k => (dayT(k) - dayT(today()) < 6.5 * DAY ? fWD : fMD).format(dayT(k))).join(days.length === 2 ? ' and ' : ', ') : p ? 'In the hours you picked' : 'On those days') + (p && days.length <= 3 ? ` ${p}` : '') : '';
+  const n = Math.round((dayT(days[0]) - dayT(today())) / DAY); if (n === 0) return p ? (parts.every(q => q === 'eve' || q === 'late') ? 'Tonight' : `This ${p}`) : 'Today';
+  return (n === 1 ? 'Tomorrow' : n < 7 ? fWD.format(dayT(days[0])) : date(dayT(days[0]))) + (p ? ` ${p}` : '');
+}
+function lowestFree() { // the lowest the water gets in Seattle during the chosen times
+  let b = null; for (const k of S.free.days) for (const [x, y] of partSpans(k)) for (let t = Math.max(x, Date.now()); t <= y; t += 10 * MIN) { const h = levelAt('9447130', t) + surgeAt(t); if (!b || h < b.h) b = { h, t }; } return b;
+}
+function nearFits() { // lows that miss, closest first: the same day at another hour, then the days around it
+  const { days, parts } = S.free, out = [];
+  for (const g of allLows()) { if (!g.open.length || fits(g)) continue; const w = g.best, k = dayOf(g.t), v = visit(w.spot, w);
+    const dd = days.length ? days.map(d => Math.round((dayT(k) - dayT(d)) / DAY)).sort((a, b) => Math.abs(a) - Math.abs(b))[0] : 0;
+    const gap = parts.length ? Math.min(...partSpans(k).map(([x, y]) => Math.max(0, x - v.b, v.a - y))) / HOUR : 0, wrong = !partFits(v.a, v.b, k);
+    out.push({ g, dd, wrong, cost: Math.abs(dd) + (wrong ? .6 + gap / 5 : 0) + (100 - w.pscore) / 40 }); }
+  out.sort((a, b) => a.cost - b.cost); const top = out.slice(0, 3), best = bestLow(allLows(), true); // the week's best is always worth showing
+  if (out.length > 3 && best && !top.some(x => x.g.t === best.t)) { const x = out.find(x => x.g.t === best.t); if (x && x.g.best.pscore >= CONFIG.thresholds.great && !top.some(y => y.g.best.pscore >= CONFIG.thresholds.great)) top[2] = x; }
+  return top;
+}
+const nearTag = x => !S.free.days.length ? '' : x.dd === 0 ? 'Same day' : `${Math.abs(x.dd)} ${Math.abs(x.dd) === 1 ? 'day' : 'days'} ${x.dd > 0 ? 'later' : 'earlier'}`;
+function farLows(n) { // beyond the two-week plan, from NOAA's official Seattle table
+  const from = horizonT();
+  return farEx('9447130').filter(e => e.type === 'L' && e.t > from && e.h <= (S.free.parts.length ? 0 : -2) && partFits(e.t - HOUR, e.t + HOUR, dayOf(e.t))).slice(0, n).map(e => ({ ...e, light: lightAt(e.t, 47.6026, -122.3393) }));
 }
 const lateTxt = t => la(t).h < 4 ? ` <small>(early ${fWD.format(t)})</small>` : '';
-function lowRow(g, i) {
+function lowRow(g, i, tag = '') {
   const w = g.best, n = g.open.length, k = kindOf(w), nt = nightT(w.low.t);
   return `<li class="enter" style="--d:${i}"><button class="row lrow" data-low="${w.low.t}"><span class="dt"><small>${fWD.format(nt).slice(0, 3)}</small><b>${la(nt).d}</b></span>
-    <span><span class="t1">${dayIcon(w.light)}${time(w.low.t)}${lateTxt(w.low.t)} <span class="hv ${w.effH < 0 ? 'minus' : ''}">${lowTxt(w.low)}</span></span><span class="t2">${n ? `${esc(shortName(w.spot))}${n > 1 ? ` and ${n - 1} more open` : ''}` : 'No beaches open then'}</span></span><span class="rate ${rateK(k)}">${k === 'closed' ? 'Closed' : PW[k]}</span></button></li>`;
+    <span><span class="t1">${dayIcon(w.light)}${time(w.low.t)}${lateTxt(w.low.t)} <span class="hv ${w.effH < 0 ? 'minus' : ''}">${lowTxt(w.low)}</span></span><span class="t2 wxl">${w.wx ? `${wxIcon(w.wx.icon, 22)}<span class="${w.wx.pop >= 60 ? 'wet' : ''}">${wxWord(w.wx)}, ${w.wx.temp}°</span>` : 'No forecast yet'}</span></span><span class="rcol"><span class="rate ${rateK(k)}">${k === 'closed' ? 'Closed' : PW[k]}</span><small>${tag || (n ? `${n} open` : '')}</small></span></button></li>`;
 }
 function viewWhen() {
-  const gs = lows(), g = bestLow(gs);
-  let h = head('When to go', { back: false }) + `<div class="seg" role="group" aria-label="Time of day">${WHEN.map(([k, l, ic]) => `<button aria-pressed="${S.when === k}" data-when="${k}">${ic ? SVGI[ic] : ''}${l}</button>`).join('')}</div>`;
-  if (g) {
-    const w = g.best, s = w.spot, v = visit(s, w);
-    h += `<section class="hero ${w.light}"><p class="tag">Best low ${g.t <= Date.now() + 7 * DAY ? 'this week' : 'coming up'}<span class="cdn" data-t="${w.low.t}"></span></p>
+  const gs = lows(), g = bestLow(gs), F = S.free, ok = g && g.open.length;
+  let h = head('When are you free?', { back: false }) + planner();
+  if (ok) {
+    const w = g.best, s = w.spot, v = visit(s, w), others = gs.filter(x => x !== g && x.open.length), all = allLows().filter(x => x !== g && x.open.length);
+    const dry = isWet(w) ? [others, all].map(l => l.filter(x => isDry(x.best) && x.best.pscore >= 50).sort((a, b) => b.best.pscore - a.best.pscore)[0]).find(Boolean) : null;
+    const better = !dry && isFree() && w.pscore < 55 ? nearFits().filter(x => x.g.best.pscore >= w.pscore + 15)[0]?.g : null;
+    h += `<section class="hero ${w.light}"><p class="tag">${isFree() ? 'Best while you\'re free' : `Best low ${g.t <= Date.now() + 7 * DAY ? 'this week' : 'coming up'}`}<span class="cdn" data-t="${w.low.t}"></span></p>
       <p class="ans">${dayName(w.low.t)}</p><p class="big">${time(v.a)} to ${time(v.b)}</p>
+      ${wxBox(w)}
       <p class="ln">${dayIcon(w.light)}${dayWord(w.light)} · ${lowWord(w.effH).toLowerCase()} (${lowTxt(w.low)})</p>
       <button class="best" data-spot="${s.id}" data-t="${w.low.t}"><span class="mkpin ${kindOf(w)}">${PIN[kindOf(w)]}</span><span><b>${esc(s.name)}</b><small>${PW[kindOf(w)]} · ${openTxt(s, w)}</small></span><span class="chev" aria-hidden="true">›</span></button>
-      ${g.open.length > 1 ? `<button class="btn ghost wide" data-low="${w.low.t}">See all ${g.open.length} beaches open then</button>` : ''}</section>`;
-    const rest = gs.filter(x => x.best.pscore >= 40 || x === g);
-    const td = S.tides.data.stations['9447130'].ex.filter(e => e.type === 'L' && e.t > Date.now() && ymd(e.t).join() === ymd(Date.now()).join()).sort((a, b) => a.h - b.h)[0];
-    h += `<section class="sec"><h3>Next 2 weeks</h3>${td && td.h > CONFIG.thresholds.usefulLowFt ? `<p class="note sub">Not today: the lowest is ${lowTxt(td)} at ${time(td.t)}, too high for tide pools.</p>` : ''}<ul class="list">${(rest.length ? rest : gs).map(lowRow).join('')}</ul></section>`;
+      ${g.open.length > 1 ? `<button class="btn ghost wide" data-low="${w.low.t}">See all ${g.open.length} beaches open then</button>` : ''}
+      ${dry ? altBtn(dry.best, isFree() && !others.includes(dry) ? 'Drier, if you can move it' : 'Drier choice', `data-spot="${dry.best.spot.id}" data-t="${dry.best.low.t}"`) : better ? altBtn(better.best, 'Better, if you can move it', `data-spot="${better.best.spot.id}" data-t="${better.best.low.t}"`) : ''}</section>`;
+    const rest = isFree() ? gs : gs.filter(x => x.best.pscore >= 40 || x === g);
+    if (!isFree() || gs.length > 1) h += `<section class="sec"><h3>${isFree() ? `All ${gs.length} that fit` : 'Next 2 weeks'}</h3><ul class="list">${(rest.length ? rest : gs).map((x, i) => lowRow(x, i)).join('')}</ul></section>`;
   } else {
-    const f = farLows(1)[0], n = allLows().length;
-    h += `<section class="hero night"><p class="tag">Right now</p><p class="ans">${S.when === 'day' ? 'Low tides are at night' : 'Low tides are in daylight'}</p>
-      <p class="ln">${S.when === 'day' ? `${f ? `Daylight lows are back ${dayShort(f.t)}. ` : ''}Going after dark is worth trying: crabs and other shy animals come out.` : 'Nights come back in fall.'}</p>${n ? `<button class="btn" data-when="any">Show the ${n} lows coming up</button>` : ''}</section>`;
+    const shut = g, lo = F.days.length ? lowestFree() : null, near = nearFits(), nm = freeName(), nxt = !F.days.length ? farLows(1)[0] : null, part = PARTS.filter(q => F.parts.includes(q[0])).map(q => q[0] === 'late' ? 'late-night' : q[1].toLowerCase()).join(' or ');
+    h += `<section class="hero none"><p class="ans">${shut ? 'Low tide, but parks are closed' : F.days.length ? 'Too high for tide pools' : `No ${part || 'good'} lows right now`}</p>
+      <p class="ln">${shut ? `The low is at ${time(shut.t)} on ${dayShort(shut.t)}, when none of these beaches are open.` : lo ? (lo.h > CONFIG.thresholds.usefulLowFt ? `${nm}, the water only drops to ${ft(lo.h)}. Tide pools start to show at about +2 ft.` : `${nm}, you'd only catch the edge of the low tide.`) : `There are none in the next 2 weeks.${nxt ? ` They're back around ${date(nxt.t)}.` : ''}`}</p></section>`;
+    if (near.length) h += `<section class="sec"><h3>Closest that work</h3><ul class="list">${near.map((x, i) => lowRow(x.g, i, nearTag(x))).join('')}</ul></section>`;
   }
-  const far = farLows(S.more ? 60 : 6), more = !S.more && farLows(7).length > 6;
-  if (far.length) h += `<section class="sec"><h3>${S.when === 'day' ? 'Daylight lows ahead' : S.when === 'night' ? 'Night lows ahead' : 'Biggest lows ahead'}</h3><ul class="list far">${far.map(e => `<li><span class="dt"><small>${fMD.format(nightT(e.t)).split(' ')[0]}</small><b>${la(nightT(e.t)).d}</b></span><span><span class="t1">${dayIcon(e.light)}${fWD.format(nightT(e.t)).slice(0, 3)} ${time(e.t)}${lateTxt(e.t)}</span><span class="t2"><span class="hv minus">${lowTxt(e)}</span> in Seattle</span></span><button class="ib" data-calfar="${e.t}|${e.h}" aria-label="Add ${date(e.t)} to calendar">${SVGI.cal}</button></li>`).join('')}</ul>${more ? '<button class="btn ghost wide" data-morefar="1">Show more</button>' : ''}</section>`;
+  const far = F.days.length ? [] : farLows(S.more ? 60 : 6), more = !S.more && far.length === 6 && farLows(7).length > 6;
+  if (far.length) h += `<section class="sec"><h3>${F.parts.length ? 'More that fit, further out' : 'Biggest lows ahead'}</h3><ul class="list far">${far.map(e => `<li><span class="dt"><small>${fMD.format(nightT(e.t)).split(' ')[0]}</small><b>${la(nightT(e.t)).d}</b></span><span><span class="t1">${dayIcon(e.light)}${fWD.format(nightT(e.t)).slice(0, 3)} ${time(e.t)}${lateTxt(e.t)}</span><span class="t2"><span class="hv ${e.h < 0 ? 'minus' : ''}">${lowTxt(e)}</span> in Seattle</span></span><button class="ib" data-calfar="${e.t}|${e.h}" aria-label="Add ${date(e.t)} to calendar">${SVGI.cal}</button></li>`).join('')}</ul>${more ? '<button class="btn ghost wide" data-morefar="1">Show more</button>' : ''}</section>`;
   return h + `<p class="note foot">${freshTxt()}</p>`;
+}
+// Later dates: a month calendar of low tides, for trips and visitors.
+function laterDlg(shift = 0, keep) {
+  const C = keep ? S.cal : { sel: new Set(S.free.days), m: 0 }; S.cal = C; const ex = farEx('9447130'), end = ex.at(-1)?.t || horizonT(), n0 = la(dayT(today())), mo = i => new Date(Date.UTC(n0.y, n0.mo - 1 + i, 1));
+  if (!keep) { const far = [...C.sel].filter(k => dayT(k) > horizonT())[0]; const ref = la(far ? dayT(far) : horizonT()); C.m = (ref.y - n0.y) * 12 + ref.mo - n0.mo; }
+  C.m = clamp(C.m + shift, 0, 11); const M = mo(C.m), y = M.getUTCFullYear(), m = M.getUTCMonth() + 1, len = new Date(Date.UTC(y, m, 0)).getUTCDate(), pad = M.getUTCDay();
+  const by = {}; for (const e of ex) { if (e.type !== 'L' || e.h > 1) continue; const k = dayOf(e.t); if (Math.floor(k / 100) === y * 100 + m && (!by[k] || e.h < by[k].h)) by[k] = e; }
+  const cells = [...Array(len)].map((_, i) => { const k = y * 1e4 + m * 100 + i + 1, e = by[k], L = e && lightAt(e.t, 47.6026, -122.3393); return `<button data-cd="${k}" aria-pressed="${C.sel.has(k)}" ${k < today() || dayT(k) > end ? 'disabled' : ''} aria-label="${date(dayT(k))}${e ? `, low ${time(e.t)}, ${ft(e.h)}` : ', no low tide'}"><b>${i + 1}</b><i class="${e ? (L === 'night' ? 'n' : 'y') + (e.h <= -2 ? ' x3' : e.h < 0 ? ' x2' : ' x1') : ''}"></i></button>`; }).join('');
+  const nSel = C.sel.size; openDlg(`<h2 id="dlgT">Pick your dates</h2><div class="cm"><button class="ib" data-cm="-1" aria-label="Earlier month" ${C.m <= 0 ? 'disabled' : ''}>‹</button><b aria-live="polite">${M.toLocaleDateString('en-US', { timeZone: 'UTC', month: 'long', year: 'numeric' })}</b><button class="ib" data-cm="1" aria-label="Later month" ${C.m >= 11 ? 'disabled' : ''}>›</button></div>
+    <div class="cgrid">${['S', 'M', 'T', 'W', 'T', 'F', 'S'].map(x => `<small aria-hidden="true">${x}</small>`).join('')}${'<span></span>'.repeat(pad)}${cells}</div>
+    <p class="key"><span><i class="y x2"></i>Low in daylight</span><span><i class="n x2"></i>Low after dark</span><span>Bigger dot, lower tide</span></p>
+    <button class="btn wide" data-cdone="1" ${nSel ? '' : 'disabled'}>${nSel ? `Show ${plural(nSel, 'day')}` : 'Tap the days you have'}</button>`);
 }
 const freshTxt = () => `NOAA tides. Weather ${NWS ? `updated ${time(NWS.fetchedAt)}` : 'not loaded'}. <button class="linkbtn" data-page="sources">Sources</button>`;
 
@@ -320,15 +414,15 @@ function viewMap() {
   const g = curLow(); if (!g) return '<div class="mhead" data-peek><h2>No low tides in the next 2 weeks</h2></div>';
   const by = S.sort === 'near' && S.loc ? (a, b) => miles(a.spot) - miles(b.spot) : S.targets.length ? (a, b) => chanceFor(b, S.targets).c - chanceFor(a, S.targets).c : (a, b) => b.pscore - a.pscore;
   const open = g.open.slice().sort(by), shut = g.ws.filter(w => w.openFrac <= 0).sort(by), an = V.animal && CBY[V.animal];
-  return `<div class="mhead" data-peek><div><h2>${an ? `Best odds: ${esc(an.name)}` : open.length ? plural(open.length, 'beach', 'beaches') + ' open' : 'No beaches open then'}</h2><p class="kicker">${dayShort(g.t)}, ${time(g.t)} · ${lowWord(g.best.effH).toLowerCase()}</p></div>
+  return `<div class="mhead" data-peek><div><h2>${an ? `Best odds: ${esc(an.name)}` : open.length ? plural(open.length, 'beach', 'beaches') + ' open' : 'No beaches open then'}</h2><p class="kicker wxl">${open[0]?.wx ? `${wxIcon(open[0].wx.icon, 22)}<span><span class="${open[0].wx.pop >= 60 ? 'wet' : ''}">${wxWord(open[0].wx)}</span>, ${open[0].wx.temp}°, ${windWord(open[0].wx.wind)}</span>` : `${dayShort(g.t)}, ${time(g.t)} · no forecast yet`}</p></div>
       ${an ? `<button class="ib" data-back="1" aria-label="Stop showing ${esc(an.name)}">×</button>` : S.loc ? `<button class="tog" data-sort="1" aria-pressed="${S.sort === 'near'}">Nearest</button>` : ''}</div>
     <ul class="list beaches">${open.map((w, i) => beachRow(w, i, i === 0)).join('')}</ul>
     ${shut.length ? `<details class="shut" id="shut" ${open.length ? '' : 'open'}><summary>${plural(shut.length, 'beach', 'beaches')} closed at that time</summary><ul class="list beaches">${shut.map((w, i) => beachRow(w, i)).join('')}</ul></details>` : ''}`;
 }
 function renderChooser() { // the picked low, with arrows to step through the others
-  if (!S.tides) return; const gs = lows().length ? lows() : allLows(), i = gs.map((g, j) => [Math.abs(g.t - S.lowT), j]).sort((a, b) => a[0] - b[0])[0]?.[1] ?? -1, g = gs[i]; if (!g) return;
-  $('mapTime').innerHTML = `${dayIcon(g.best.light)}<span><b>${dayShort(g.t)}, ${time(g.t)}</b><small>${lowWord(g.best.effH)}</small></span>`;
-  $('mapTime').setAttribute('aria-label', `${dayName(g.t)}, ${time(g.t)}, ${lowWord(g.best.effH).toLowerCase()}. Pick another low tide`); $('mapPrev').disabled = i <= 0; $('mapNext').disabled = i >= gs.length - 1; $('mapPrev').dataset.t = gs[i - 1]?.t || ''; $('mapNext').dataset.t = gs[i + 1]?.t || '';
+  if (!S.tides) return; const cur = curLow(), fit = lows(), gs = fit.length > 1 && fit.some(g => g.t === cur?.t) ? fit : allLows(), i = gs.map((g, j) => [Math.abs(g.t - S.lowT), j]).sort((a, b) => a[0] - b[0])[0]?.[1] ?? -1, g = gs[i]; if (!g) return;
+  $('mapTime').innerHTML = `${dayIcon(g.best.light)}<span><b>${dayShort(g.t)}, ${time(g.t)}</b><small>${lowWord(g.best.effH)}${g.best.wx ? ` · ${wxMini(g.best, 16)}` : ''}</small><span class="sr">Pick another low tide</span></span>`;
+  $('mapPrev').disabled = i <= 0; $('mapNext').disabled = i >= gs.length - 1; $('mapPrev').dataset.t = gs[i - 1]?.t || ''; $('mapNext').dataset.t = gs[i + 1]?.t || '';
 }
 function locate() {
   const b = $('locBtn'); if (!navigator.geolocation) return toast('This browser can\'t share a location.');
@@ -347,7 +441,7 @@ const thumb = id => { const k = CBY[id]; return `<span class="thumb" aria-hidden
 function spotCard(s, w) { // the small card after tapping a pin
   const k = kindOf(w), v = w && visit(s, w);
   return `<div class="shead" data-peek><div class="sh1"><span class="mkpin ${k}">${PIN[k]}</span><div><h2>${esc(s.name)}</h2><p class="kicker">${milesTxt(s) ? milesTxt(s) + ' · ' : ''}${esc(areaOf(s))}</p></div><button class="ib" data-back="1" aria-label="Close">×</button></div>
-    ${w ? `<p class="sline"><span class="rate ${rateK(k)}">${PW[k]}</span><span>${k === 'closed' ? `Open ${time(v.o.open)} to ${time(v.o.close)}` : `<b>${dayShort(w.low.t)}, ${time(v.a)} to ${time(v.b)}</b>`}</span></p>` : '<p class="sline">No useful low here in the next 2 weeks.</p>'}
+    ${w ? `<p class="sline"><span class="rate ${rateK(k)}">${PW[k]}</span><span>${k === 'closed' ? `Open ${time(v.o.open)} to ${time(v.o.close)}` : `<b>${dayShort(w.low.t)}, ${time(v.a)} to ${time(v.b)}</b>`}</span></p>${w.wx && k !== 'closed' ? `<p class="sline wxl">${wxIcon(w.wx.icon, 24)}<span><span class="${w.wx.pop >= 60 ? 'wet' : ''}">${wxWord(w.wx)}</span>, ${w.wx.temp}° · ${photoAt(w).word.toLowerCase()}</span></p>` : ''}` : '<p class="sline">No useful low here in the next 2 weeks.</p>'}
     <div class="two"><button class="btn" data-expand="1">See the plan</button><a class="btn ghost" href="${mapsUrl(s)}" target="_blank" rel="noopener">${SVGI.pin}Directions</a></div></div>`;
 }
 function viewSpot(id) {
@@ -360,28 +454,27 @@ function viewSpot(id) {
     <p class="ans">${dayName(w.low.t)}</p>`;
   if (k === 'closed') { const nx = here.find(x => x.openFrac > 0);
     h += `<p class="ln">The park is open ${time(v.o.open)} to ${time(v.o.close)}, and the low is at ${time(w.low.t)}.${nx ? '' : ' None of its lows in the next 2 weeks fall in open hours.'}</p>${nx ? `<button class="btn wide" data-here="${nx.low.t}">Next low when it's open: ${dayShort(nx.low.t)}, ${time(nx.low.t)}</button>` : ''}<button class="btn ghost wide" data-low="${w.low.t}">See beaches open then</button></section>`;
-  } else h += `<ol class="steps"><li><small>Arrive</small><b>${time(v.a)}</b></li>${w.low.t >= v.a && w.low.t <= v.b ? `<li><small>Lowest</small><b>${time(w.low.t)}</b></li>` : ''}<li><small>Leave by</small><b>${time(v.b)}</b></li></ol>
+  } else h += `<ol class="steps"><li><small>Arrive</small><b>${time(v.a)}</b></li>${w.low.t >= v.a && w.low.t <= v.b ? `<li><small>Lowest</small><b>${time(w.low.t)}</b></li>` : ''}<li><small>Leave by</small><b>${time(v.b)}</b></li></ol>${wxBox(w)}
     <p class="ln">${dayIcon(w.light)}${dayWord(w.light)} · ${lowWord(w.effH).toLowerCase()} (${lowTxt(w.low)}) · ${openTxt(s, w)}</p>
-    <div class="two"><a class="btn" href="${mapsUrl(s)}" target="_blank" rel="noopener">${SVGI.pin}Directions</a><button class="btn ghost" data-cal="${id}|${w.low.t}">${SVGI.cal}Add to calendar</button></div></section>`;
-  if (here.length > 1) h += `<section class="sec"><h3>Other lows here</h3><div class="lchips">${here.map(x => { const kk = kindOf(x); return `<button class="lchip" aria-pressed="${x === w}" data-here="${x.low.t}" aria-label="${dayName(x.low.t)}, ${time(x.low.t)}, ${PW[kk]}"><small>${dayShort(x.low.t)}</small><b>${dayIcon(x.light)}${time(x.low.t)}</b><i class="${rateK(kk)}"></i></button>`; }).join('')}</div></section>`;
+    <div class="two"><a class="btn" href="${mapsUrl(s)}" target="_blank" rel="noopener">${SVGI.pin}Directions</a><button class="btn ghost" data-cal="${id}|${w.low.t}" aria-label="Add to calendar">${SVGI.cal}Calendar</button></div>${(() => { const d = isWet(w) && here.filter(x => isDry(x) && x.openFrac > 0 && x.pscore >= 50).sort((a, b) => b.pscore - a.pscore)[0]; return d ? altBtn(d, 'Drier choice here', `data-here="${d.low.t}"`) : ''; })()}</section>`;
+  if (k !== 'closed') h += condSec(s, w);
+  if (here.length > 1) h += `<section class="sec"><h3>Other lows here</h3><div class="lchips">${here.map(x => { const kk = kindOf(x); return `<button class="lchip" aria-pressed="${x === w}" data-here="${x.low.t}" aria-label="${dayName(x.low.t)}, ${time(x.low.t)}, ${PW[kk]}${x.wx ? ', ' + wxWord(x.wx).toLowerCase() : ''}"><small>${dayShort(x.low.t)}</small><b>${dayIcon(x.light)}${time(x.low.t)}</b>${x.wx ? `<small class="wxl">${wxMini(x, 18)}</small>` : '<small>No forecast yet</small>'}<i class="${rateK(kk)}"></i></button>`; }).join('')}</div></section>`;
   const crs = crFor(id).filter(c => !ALGAE.has(CBY[c.id].g)), out = crs.filter(c => CBY[c.id].zk && w.effH <= ZONES[CBY[c.id].zk].ft), show = (out.length >= 4 ? out : crs).slice(0, 10);
   h += `<section class="sec"><h3>What you might see</h3><div class="strip">${show.map(c => `<button class="acard" data-animal="${c.id}">${thumb(c.id)}<b>${esc(CBY[c.id].name)}</b></button>`).join('')}<button class="acard more" data-herelist="${id}"><span>See all ${crFor(id).length}</span></button></div></section>`;
-  h += condSec(s, w) + tideSec(s, w) + goKnow(s, w);
+  h += tideSec(s, w) + goKnow(s, w);
   return h + `<p class="note foot">${freshTxt()}</p>`;
 }
-const windWord = x => x < 7 ? 'Calm' : x < 13 ? 'Light wind' : x < 20 ? 'Breezy' : 'Windy';
-function condSec(s, w) {
-  const x = wxAt(s, w.low.t), c = w.clarity, sun = sunTimes(w.low.t, s.lat, s.lon), t = []; let cells = '';
-  if (x) { t.push(['temp', `${x.temp}°`, x.temp < 42 ? 'Cold, wear layers' : x.temp < 58 ? 'Cool' : 'Mild'], ['wind', windWord(x.wind), `${x.wind} mph${x.gust && x.gust > x.wind + 7 ? `, gusts ${x.gust}` : ''}`], ['rain', (x.qpf || 0) >= .3 ? 'Rain likely' : x.pop >= 50 ? 'Maybe rain' : 'Mostly dry', `${x.pop}% chance`]);
-    for (let q = w.low.t - 3 * HOUR; q <= w.low.t + 3 * HOUR; q += HOUR) { const y = wxAt(s, q); cells += `<div class="${q >= w.a && q <= w.b ? 'inwin' : ''}">${time(q).replace(/:\d\d/, '')}<b>${y ? y.temp + '°' : '·'}</b>${y ? y.wind + ' mph<br>' + y.pop + '%' : ''}</div>`; } }
-  if (c) t.push(['drop', `${c.word} water`, c.word === 'Clear' ? 'Easy to see in' : c.word === 'Fair' ? 'A bit cloudy' : 'Hard to see in']);
-  const notes = [];
-  if (w.light === 'night') notes.push(`${SVGI.moon}<span>Bring a headlamp and a friend. Crabs and other shy animals come out more after dark.</span>`);
+function condSec(s, w) { // hour by hour, plus what to know before heading out
+  const c = w.clarity, sun = sunTimes(w.low.t, s.lat, s.lon), notes = []; let cells = '';
+  if (w.wx) for (let q = Math.floor((w.a - HOUR) / HOUR) * HOUR; q <= w.b + HOUR; q += HOUR) { const y = wxAt(s, q); if (!y) continue; const dk = lightAt(q, s.lat, s.lon) !== 'day', x = { ...y, sky: skyOf(y), snow: y.temp <= 37 && /snow|sleet/i.test(y.short) };
+    cells += `<div class="${q + HOUR > w.a && q < w.b ? 'inwin' : ''}"><small>${time(q).replace(/:\d\d/, '')}</small>${wxIcon(wxKind(x, dk), 26)}<b class="${y.pop >= 60 ? 'wet' : ''}">${Math.round(y.pop)}%</b><small>${y.temp}°</small><small>${y.wind} mph</small></div>`; }
+  if (c && c.s < .7) notes.push(`${SVGI.drop}<span>Pools may be ${c.word === 'Fair' ? 'a little ' : ''}hard to see into. ${esc(c.why)}.</span>`);
+  if (w.light === 'night') { const m = moon(w.low.t), up = m && SunCalc.getMoonPosition(new Date(w.low.t), s.lat, s.lon).altitude > .1; notes.push(`${SVGI.moon}<span>Bring a headlamp and a friend.${up && m.frac > .6 && w.wx && w.wx.sky < 70 ? ' The moon will be up and bright.' : ''} Crabs and other shy animals come out more after dark.</span>`); }
+  if (w.wx?.pop >= 40) notes.push(`${SVGI.rain}<span>Wet rocks and seaweed are slick. Wear boots that grip.</span>`);
   if (w.light === 'day') notes.push(`${SVGI.sun}<span>Sunset is at ${time(sun.set)}.</span>`);
   if (c?.cso) notes.push(`${SVGI.drop}<span>Heavy rain can overflow Seattle's sewers. King County says to stay out of the water for 48 hours after an overflow. <a href="${CONFIG.cso.url}" target="_blank" rel="noopener">Check the map</a></span>`);
   for (const a of alertsAt(s, w.a, w.b)) notes.push(`${SVGI.wind}<span><b>${esc(a.event)}</b> is in effect.</span>`);
-  return `<section class="sec"><h3>Conditions</h3>${t.length ? `<div class="tiles">${t.map(([i, b, sm]) => `<div>${SVGI[i]}<b>${b}</b><small>${sm}</small></div>`).join('')}</div>` : '<p class="note" style="margin-top:0">The forecast for this low arrives about a week before.</p>'}
-    ${notes.length ? `<ul class="notes">${notes.map(n => `<li>${n}</li>`).join('')}</ul>` : ''}${cells ? `<details id="hrs"><summary>Hour by hour</summary><div class="wx" tabindex="0" role="group" aria-label="Hourly weather around the low">${cells}</div></details>` : ''}</section>`;
+  return `<section class="sec"><h3>${cells ? 'Rain, hour by hour' : 'Good to know'}</h3>${cells ? `<div class="wx" tabindex="0" role="group" aria-label="Hourly weather around the low: chance of rain, temperature and wind">${cells}</div>` : ''}${notes.length ? `<ul class="notes">${notes.map(n => `<li>${n}</li>`).join('')}</ul>` : ''}</section>`;
 }
 function tideSec(s, w) {
   const sta = DATA.tide.stations[s.station], zrows = Object.values(ZONES).map(z => `<tr><td>${z.label}</td><td>${ft(z.ft)}</td><td>${uncovered(s, w, z.ft)} min</td></tr>`).join('');
@@ -486,7 +579,7 @@ function findPlans(ids) {
 }
 function viewAnimal(id) {
   const k = CBY[id], reg = CONFIG.regionalOnly.includes(k.sci), ph = k.photo || Object.values(S.cr).map(e => e.data.find(c => c.id === id)?.photo).find(Boolean), usePh = ph && S.photo !== false;
-  const row = (x, tag) => `<li><button class="row" data-spot="${x.w.spot.id}" data-t="${x.w.low.t}"><span><span class="t1">${esc(x.w.spot.name)}</span><span class="t2">${dayIcon(x.w.light)}${dayShort(x.w.low.t)}, ${time(x.w.low.t)}${x.pr0 != null ? ` · logged ${plural(x.pr0, 'time')}` : ''}</span></span>${tag}</button></li>`;
+  const row = (x, tag) => `<li><button class="row" data-spot="${x.w.spot.id}" data-t="${x.w.low.t}"><span><span class="t1">${esc(x.w.spot.name)}</span><span class="t2 nw">${dayIcon(x.w.light)}<span>${dayShort(x.w.low.t)}, ${time(x.w.low.t)}${x.w.wx ? ` · ${wxMini(x.w, 16)}` : ''}${x.pr0 != null ? ` · logged ${plural(x.pr0, 'time')}` : ''}</span></span></span>${tag}</button></li>`;
   let h = head(esc(k.name), { sub: seenN(id) ? seenWord(id) : '', btns: `<button class="ib" data-watch="${id}" aria-pressed="${LEARN.isWatch(id)}" aria-label="${LEARN.isWatch(id) ? 'Remove from saved' : 'Save this animal'}">${LEARN.isWatch(id) ? '★' : '☆'}</button>` })
     + `<div class="cdet"><div class="platebox">${usePh ? `<img src="${esc(ph.url)}" alt="${esc(k.name)}" loading="lazy">` : ART.plate(id, `Illustration of ${esc(k.name)}`, k)}</div>
     <div class="credit"><span>${usePh ? `Photo: ${esc(ph.by)}${/\(cc|public domain|no rights/i.test(ph.by || '') ? '' : ' · ' + esc((ph.lic || 'license unknown').toUpperCase())} · via iNaturalist` : 'Original illustration'}</span>${ph ? `<button class="linkbtn" data-photo="${usePh ? 0 : 1}">${usePh ? 'See drawing' : 'See photo'}</button>` : ''}</div>`;
@@ -504,9 +597,10 @@ function pageBasics() {
   const tips = [['Go at low tide', 'The lower the water, the more you see. Tides below 0 feet are the best ones.'],
     ['Day or night both work', 'The lowest tides come in daylight from March to early September and after dark from October to February. At night, crabs and other shy animals come out. <a href="https://www.kuow.org/environment/2025-02-27/a-different-kind-of-winter-fun-tidepooling-at-night-on-puget-sound" target="_blank" rel="noopener">A local naturalist on night tide pooling (KUOW)</a>'],
     ['Arrive before the lowest point', 'Get there about an hour early. Head back when the water starts coming in.'],
+    ['Pick a dry one if you can', 'Rain speckles the water, makes rocks slick and spoils photos, above all at night. The forecast here reaches about a week ahead.'],
     ['Look, don\'t take', 'Step on bare rock, put rocks back the way you found them, and leave animals where they are.'],
     ['Dress for it', 'Shoes that grip and warm layers. After dark, bring a headlamp and a friend. Watch for big waves from passing ships.']];
-  return `<section class="sec"><ol class="tips">${tips.map(([b, t], i) => `<li class="enter" style="--d:${i}"><span><b>${b}</b>${t}</span></li>`).join('')}</ol><button class="btn wide" data-goto="when">When should I go?</button><button class="btn ghost wide" data-page="code">Beach manners</button></section>`;
+  return `<section class="sec"><ol class="tips">${tips.map(([b, t], i) => `<li class="enter" style="--d:${i}"><span><b>${b}</b>${t}</span></li>`).join('')}</ol><button class="btn wide" data-goto="when">Find a time that works</button><button class="btn ghost wide" data-page="code">Beach manners</button></section>`;
 }
 function pageCode() {
   return `<section class="sec"><ul class="code">
@@ -538,13 +632,13 @@ function pageSources() {
     ['Water level', S.obs, 'Measured at the Seattle gauge. If the water runs higher or lower than predicted, the next day\'s lows are adjusted.'],
     ['Weather', wx, `A forecast for each beach plus shore alerts. Past rain comes from the nearest airport.${DATA.hosted ? ' Refreshed every hour.' : ''}`],
     ['Water clarity', { status: 'computed', source: 'Our estimate from rain and wind', fetchedAt: Date.now() }, 'A rule of thumb, not a measurement.'],
-    ['Day or night', S.src.light, 'Worked out from sunrise and sunset. It never changes a beach\'s rating.'],
+    ['Day or night', S.src.light, 'Worked out from sunrise and sunset. Being dark never lowers a rating, though rain counts a little more at night.'],
     ['Animals', INAT ? { status: 'cached', source: 'iNaturalist, research-grade sightings', fetchedAt: INAT.fetchedAt, sourceUrl: 'https://www.inaturalist.org' } : { status: 'sample', source: 'Sample list', fetchedAt: Date.now() }, `Sightings within 1 km of each beach${INAT ? `, ${INAT.species.length} species` : ''}. Threatened species are left out and exact locations are never shown.`],
     ['Rules', S.src.rules, 'State marine preserves, Seattle Parks and State Parks pages, and the state shellfish map.'],
     ['Park hours', S.src.hours, 'From each park\'s official page. Hours we could not confirm say so.'],
     ['Map', { status: 'static', source: 'OpenStreetMap contributors (ODbL)', fetchedAt: DATA.checkedAt, sourceUrl: 'https://www.openstreetmap.org/copyright' }, (DATA.mapNote || '') + ' The colored shore bands are approximate.']
   ];
-  return `<section class="sec"><h3>How beaches are rated</h3><p style="margin:0">Great, Good and So-so come from how low the tide is, how clear and calm the water should be, whether the park is open, weather alerts, and how much rock there is. Tap a rating to see the numbers.</p></section>
+  return `<section class="sec"><h3>How beaches are rated</h3><p style="margin:0">Great, Good and So-so come from how low the tide is, the chance of rain while you're there, how clear and calm the water should be, whether the park is open, weather alerts, and how much rock there is. Tap a rating to see the numbers.</p></section>
     <section class="sec"><h3>Where it comes from</h3><ul class="srcs">${rows.map(([n, e, note]) => `<li><b>${n}</b><span>${badge(e)}${e?.sourceUrl ? ` <a href="${esc(e.sourceUrl)}" target="_blank" rel="noopener">source</a>` : ''}</span><span class="muted">${esc(note)}</span></li>`).join('')}</ul>
     <p class="note">Tides are predictions. Wind and pressure can move the real water a foot or more. Not for navigation.</p></section>`;
 }
@@ -584,7 +678,7 @@ function calDlg({ id, title, place, details, a, b, url, geo, line }) {
 function calSpot(id, t) {
   const s = SPOT[id], w = S.wins.find(x => x.spot.id === id && x.low.t === t) || spotW(id); if (!w) return; const v = visit(s, w);
   calDlg({ id: `${id}-${w.low.t}`, title: `Tide pooling at ${s.name}`, place: `${s.name}, ${s.area}`, a: v.a, b: Math.max(v.b, w.low.t + 15 * MIN), url: SITE + id + '/#' + w.low.t, geo: `${s.lat};${s.lon}`,
-    details: `Low tide ${lowTxt(w.low)} at ${time(w.low.t)}. Arrive by ${time(v.a)} and leave by ${time(v.b)}.${w.light === 'night' ? ' Bring a headlamp and a friend.' : ''} Wear shoes that grip.`, line: `${esc(s.name)}<br>${dayName(w.low.t)}, ${time(v.a)} to ${time(v.b)}` });
+    details: `Low tide ${lowTxt(w.low)} at ${time(w.low.t)}. Arrive by ${time(v.a)} and leave by ${time(v.b)}.${w.light === 'night' ? ' Bring a headlamp and a friend.' : ''} Wear shoes that grip. Check the rain forecast the day before.`, line: `${esc(s.name)}<br>${dayName(w.low.t)}, ${time(v.a)} to ${time(v.b)}` });
 }
 function calFar(t, h) { calDlg({ id: `seattle-${t}`, title: `Very low tide in Seattle (${ft(h)})`, place: 'Seattle beaches', a: t - HOUR, b: t + HOUR, url: SITE, details: `Low tide ${ft(h)} at ${time(t)}. Check the site a few days before for the best beach and the weather.`, line: `Seattle low tide, ${ft(h)}<br>${date(t)} at ${time(t)}` }); }
 function openDlg(html) { $('dlgBody').innerHTML = html; const d = $('dlg'); if (d.open) return; try { d.showModal(); } catch { d.setAttribute('open', ''); } }
@@ -593,7 +687,7 @@ function openBreakdown(w) {
   LEARN.track('breakdown');
   openDlg(`<h2 id="dlgT">Why ${PW[kindOf(w)].toLowerCase()}?</h2><p class="kicker">${esc(w.spot.name)}, ${dayName(w.low.t)} · ${w.pscore} out of 100</p>
   <ul class="bd">${w.parts.map(p => `<li><span>${esc(p.label)}: <b>${esc(p.val)}</b></span><span class="pts">${p.pts.toFixed(0)} / ${p.max.toFixed(0)}</span><div class="bar"><i style="width:${(p.s * 100).toFixed(0)}%"></i></div>${p.note ? `<small>${esc(p.note)}</small>` : ''}</li>`).join('')}
-  ${w.bonus ? `<li><span>Your favorites</span><span class="pts">+${w.bonus.v}</span><small>${esc(w.bonus.why.join('; '))}</small></li>` : ''}</ul>${w.caps.map(c => `<p class="no">${esc(c)}</p>`).join('')}<p class="note">Day or night never changes the rating.</p>`);
+  ${w.bonus ? `<li><span>Your favorites</span><span class="pts">+${w.bonus.v}</span><small>${esc(w.bonus.why.join('; '))}</small></li>` : ''}</ul>${w.caps.map(c => `<p class="no">${esc(c)}</p>`).join('')}<p class="note">Being dark never lowers the rating. Rain counts a little more after dark, because it spoils photos and footing.</p>`);
 }
 
 // ---------- Events ----------
@@ -624,7 +718,12 @@ function bindUI() {
     else if (d.expand) expand();
     else if (d.low) { if (Math.abs(+d.low - S.lowT) > HOUR || V.v !== 'map') S.lowT = S.t = +d.low; if (wide() && V.v === 'when') frame(); nav({ v: 'map', tab: 'map' }, { detent: 'half' }); }
     else if (d.here) { S.lowT = S.t = +d.here; hist('replaceState', { ...(history.state || {}), t: S.lowT }, hashOf(V)); V.shared = 0; render('t', 'map', 'panel'); document.title = titleOf(); if (!b.classList.contains('lchip')) $('pv').scrollTop = 0; }
-    else if (d.when) { S.when = d.when; store.set('when', S.when); const g = bestLow(); if (g) S.lowT = S.t = g.t; render('t', 'map', 'panel'); }
+    else if (d.free) { const f = { any: { days: [], ...(V.v === 'home' ? { parts: [] } : {}) }, tonight: { days: [today()], parts: ['eve', 'late'], auto: 1 }, weekend: { days: weekend(), ...(V.v === 'home' ? { parts: [] } : {}) }, pick: { days: [], parts: [] } }[d.free]; if (f) setFree(f); if (V.v === 'home') goTab('when'); else if (d.free === 'later') laterDlg(); }
+    else if (d.day) { const k = +d.day, l = S.free.days; setFree({ days: l.includes(k) ? l.filter(x => x !== k) : [...l, k] }); }
+    else if (d.part) { const l = S.free.parts, n = l.includes(d.part) ? l.filter(x => x !== d.part) : [...l, d.part]; setFree({ parts: n.length === 4 ? [] : n }); }
+    else if (d.cm) laterDlg(+d.cm, true);
+    else if (d.cd) { const k = +d.cd, q = S.cal.sel; q.has(k) ? q.delete(k) : q.add(k); laterDlg(0, true); $('dlgBody').querySelector(`[data-cd="${k}"]`)?.focus({ preventScroll: true }); }
+    else if (d.cdone) { const days = [...S.cal.sel]; closeDlg(); setFree({ days }); $('pv').scrollTop = 0; }
     else if (d.morefar) { S.more = 1; render('panel'); }
     else if (d.sort) { S.sort = S.sort === 'near' ? '' : 'near'; render('panel'); }
     else if (d.animal) { const note = LEARN.track('creature', d.animal); if (note) toast(note); nav({ v: 'animal', id: d.animal }); }
@@ -654,6 +753,7 @@ function frame() { // show the beaches that are open for the picked low; the res
 }
 function openLink(hash, first) { // a shared or typed address
   const v = route(hash); depth = 0;
+  if (v.v === 'spot' && v.t > horizonT() && v.t < Date.now() + 330 * DAY) { S.xd = [dayOf(v.t)]; buildWindows(); }
   if (v.v === 'spot') { v.shared = v.t ? (v.t < Date.now() - 2 * HOUR ? 'past' : 1) : 0; const w = v.shared === 1 ? windowAt(v.id, v.t) : null, u = w || topFor(v.id); if (u) S.lowT = S.t = u.low.t; delete v.t; LEARN.track('spot', v.id); }
   if (v.id && SPOT[v.id]) wantAnimals(v.id);
   V = v; hist('replaceState', { V, t: S.lowT, d: 0 }, hashOf(V)); show(first ? '' : 'fwd'); if (v.v === 'spot' && wide()) flyTo(SPOT[v.id]);
@@ -681,7 +781,7 @@ async function init() {
   S.src.rules = rulesAdapter.fetch();
   for (const k of Object.keys(CONFIG.anchors)) S.wx[k] = wxSample(k);
   S.obs = obsSnapshot(); S.tides = await tidesFallback(); buildWindows();
-  const g = bestLow() || bestLow(allLows()); if (g) S.lowT = S.t = g.t; // every screen starts on the best low coming up
+  const g = bestLow() || bestLow(allLows(), true); if (g) S.lowT = S.t = g.t; // every screen starts on the best low coming up
   if (history.state?.V && history.state.V.v !== 'home' && !/@\d/.test(location.hash)) { V = history.state.V; depth = history.state.d || 0; if (history.state.t > Date.now() - 2 * HOUR) S.lowT = S.t = history.state.t; show(''); } else openLink(location.hash, true);
   render('all'); if (map) { const f = () => { if (V.v !== 'spot') frame(); recluster(); }; map.loaded() ? f() : map.once('load', f); }
   obsAdapter.fetch().then(env => { S.obs = env; buildWindows(); render('all'); });

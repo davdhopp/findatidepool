@@ -25,8 +25,8 @@ const CONFIG = {
   window: { bandFt: 1.0, maxHalfHours: 2 },
   thresholds: { great: 70, ok: 50, usefulLowFt: 2.0 },
   // Go Score weights. They are normalised, so any positive numbers work. Tune freely.
-  // Conditions score: can you tide pool well at this low? Day or night is shown, never scored. Community reports are not part of it.
-  weights: { tide: 36, clarity: 14, wind: 8, temp: 3, hours: 12, advisories: 7, habitat: 8 },
+  // Conditions score: can you tide pool well at this low? Being dark never lowers it, but rain counts a little more after dark.
+  weights: { tide: 36, rain: 18, clarity: 12, wind: 8, temp: 3, hours: 12, advisories: 7, habitat: 8 },
   habitat: { rock: 1, cobble: .75, sand: .35, mud: .25 }, // added beyond the brief so rocky beaches outrank sand flats at the same tide
   // Scoring curves (see scoreWindow for how each is used)
   curves: { tideBestFt: -2.5, tideZeroFt: 2.0, windCalm: 6, windBad: 20, tempCold: 30, tempWarm: 52, rainMurkyMm: 20, rainNowMmH: 2.5, rippleMph: 8, rippleBadMph: 22 },
@@ -603,7 +603,7 @@ function scoreGems() {
 const SPOT = {};
 for (const s of CONFIG.spots) { s.q = DATA.spots[s.id].q; [s.lat, s.lon] = DATA.spots[s.id].snap; s.station = DATA.tide.assign[s.id].station; s.stationKm = DATA.tide.assign[s.id].km; s.anchor = Object.entries(CONFIG.anchors).sort((a, b) => km(s.q, a[1]) - km(s.q, b[1]))[0][0]; SPOT[s.id] = s; }
 const base = Math.floor(Date.now() / (10 * MIN)) * 10 * MIN;
-const S = { t: base, lowT: base, when: store.get('when') || 'any', loc: null, sel: null, species: null, filter: 'all', showGems: false, src: {}, wx: {}, cr: {}, wins: [], alerts: store.get('alerts') || [] };
+const S = { t: base, lowT: base, free: { days: [], parts: [] }, xd: [], loc: null, sel: null, species: null, filter: 'all', showGems: false, src: {}, wx: {}, cr: {}, wins: [], alerts: store.get('alerts') || [] };
 let raf = 0; const dirty = new Set();
 function render(...parts) { parts.forEach(p => dirty.add(p)); if (!raf) raf = requestAnimationFrame(flush); }
 function flush() {
@@ -617,11 +617,12 @@ function flush() {
 }
 
 // ============================ 5. SCORING ============================
+const farCache = {}, farEx = id => farCache[id] ||= officialFor(id) || []; // NOAA's table a year ahead
 // Water level at time t for a station: harmonic timeline (linear between 10-min points) or cosine between NOAA extremes.
 function levelAt(id, t) {
-  const st = S.tides?.data.stations[id]; if (!st) return null;
-  if (st.tl) return interpTl(st.tl, t);
-  const e = st.ex; const i = e.findIndex(x => x.t > t); if (i <= 0) return (e[0] || e.at(-1))?.h ?? null;
+  const st = S.tides?.data.stations[id]; if (!st) return null; const far = t > st.ex.at(-1).t && farEx(id).length;
+  if (st.tl && !far) return interpTl(st.tl, t);
+  const e = far ? farEx(id) : st.ex; const i = e.findIndex(x => x.t > t); if (i <= 0) return (e[0] || e.at(-1))?.h ?? null;
   const p = e[i - 1], n = e[i], f = (t - p.t) / (n.t - p.t); return p.h + (n.h - p.h) * (1 - Math.cos(Math.PI * f)) / 2;
 }
 // --- Weather snapshot from the National Weather Service (forecast grid per beach, recent rain at the nearest airport gauge).
@@ -629,8 +630,8 @@ const NWS = DATA.live?.nws || null;
 const COMPASS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
 function nwsHour(spot, t) {
   if (!NWS) return null; const g = NWS.grids[NWS.spotGrid[spot.id]]; if (!g) return null; const i = Math.floor((t - NWS.t0) / HOUR);
-  if (i < 0 || i >= g.temp.length || g.temp[i] == null) return null;
-  return { t: NWS.t0 + i * HOUR, temp: g.temp[i], wind: g.wind[i] ?? 0, gust: g.gust[i], dir: g.dir[i] == null ? '' : COMPASS[Math.round(g.dir[i] / 22.5) % 16], pop: g.pop[i] ?? 0, qpf: (g.qpf[i] ?? 0) / 10, sky: g.sky[i], short: NWS.wxText[g.wx[i]] || (g.sky[i] > 85 ? 'Cloudy' : g.sky[i] > 45 ? 'Partly cloudy' : 'Mostly clear') };
+  if (i < 0 || i >= g.temp.length || g.temp[i] == null || g.pop[i] == null) return null; const wd = g.wind.slice(Math.max(0, i - 6), i + 1).findLast(v => v != null); if (wd == null) return null;
+  return { t: NWS.t0 + i * HOUR, temp: g.temp[i], wind: wd, gust: g.gust[i], dir: g.dir[i] == null ? '' : COMPASS[Math.round(g.dir[i] / 22.5) % 16], pop: g.pop[i], qpf: (g.qpf[i] ?? 0) / 10, sky: g.sky[i], short: NWS.wxText[g.wx[i]] || (g.sky[i] > 85 ? 'Cloudy' : g.sky[i] > 45 ? 'Partly cloudy' : 'Mostly clear') };
 }
 // Rain (mm) between a and b: gauge readings before the snapshot, forecast amounts after it. null if too little is known.
 function rainMm(spot, a, b) {
@@ -641,13 +642,14 @@ function rainMm(spot, a, b) {
   return n && known >= n * .7 ? sum * n / known : null;
 }
 // Water clarity, a rule of thumb: recent rain clouds the shallows with runoff, rain falling now stipples the pools, wind ripples hide the bottom.
+const inch = mm => mm < 1.3 ? 'under 0.1 inch' : `${(mm / 25.4).toFixed(1)} ${(mm / 25.4).toFixed(1) === '1.0' ? 'inch' : 'inches'}`;
 function clarityAt(spot, w) {
   const C = CONFIG.curves, r24 = rainMm(spot, w.a - 24 * HOUR, w.a), r48 = rainMm(spot, w.a - 48 * HOUR, w.a), wx = wxAt(spot, w.low.t);
   if (r48 == null && !wx) return null;
   const rp = r48 == null ? .25 : clamp(((r24 ?? r48 / 2) + .5 * Math.max(0, r48 - (r24 ?? r48 / 2))) / C.rainMurkyMm);
   const now = wx ? clamp((wx.qpf != null ? wx.qpf : (wx.pop || 0) / 100 * .6) / C.rainNowMmH) : 0, wd = wx ? clamp((wx.wind - C.rippleMph) / (C.rippleBadMph - C.rippleMph)) : 0;
   const s = clamp(1 - (.6 * rp + .25 * now + .25 * wd)), word = s >= .7 ? 'Clear' : s >= .4 ? 'Fair' : 'Murky';
-  const why = rp >= .35 && r48 != null ? `${Math.round(r48)} mm of rain in the 48 hours before` : now >= .35 ? 'Rain falling during the low' : wd >= .35 ? `Wind ${wx.wind} mph ripples the pools` : r48 != null ? `Little rain before (${Math.round(r48)} mm in 48 h)` : 'Rain before this low is beyond the forecast';
+  const why = rp >= .35 && r48 != null ? `${inch(r48)} of rain in the 48 hours before` : now >= .35 ? 'Rain falling during the low' : wd >= .35 ? `Wind ${wx.wind} mph ripples the pools` : r48 != null ? `Little rain before (${inch(r48)} in 48 hours)` : 'Rain before this low is beyond the forecast';
   const cso = CONFIG.cso.spots.includes(spot.id) && r24 != null && r24 >= CONFIG.cso.mm24;
   return { s, word, why, r24, r48, cso };
 }
@@ -656,6 +658,24 @@ function wxAt(spot, t) {
   const w = S.wx[spot.anchor]; if (!w) return null; const hrs = w.data.hours;
   if (!hrs.length || t < hrs[0].t - HOUR || t > hrs.at(-1).t + HOUR) return null;
   return hrs.reduce((b, h) => Math.abs(h.t - t) < Math.abs(b.t - t) ? h : b);
+}
+// Weather over the whole visit (arrive to leave), not just at the lowest moment. null when the forecast doesn't reach that far.
+const skyOf = h => h.sky ?? (/partly|mostly (sunny|clear)/i.test(h.short) ? 40 : /sunny|clear/i.test(h.short) ? 10 : /mostly cloudy/i.test(h.short) ? 75 : 92);
+function wxVisit(spot, a, b, light) {
+  const hs = new Map(); let want = 0; for (let t = Math.floor(a / HOUR) * HOUR; t < b; t += HOUR) { want++; const h = wxAt(spot, Math.max(t, a)); if (h) hs.set(h.t, h); }
+  const l = [...hs.values()]; if (!l.length || l.length < want / 2) return null;
+  const avg = f => l.reduce((n, h) => n + f(h), 0) / l.length, mid = l[Math.floor(l.length / 2)], mm = l.some(h => h.qpf == null) ? null : l.reduce((n, h) => n + h.qpf, 0);
+  const x = { pop: Math.round(Math.max(...l.map(h => h.pop)) / 5) * 5, rate: mm == null ? null : mm / l.length, temp: Math.round(avg(h => h.temp)), wind: Math.round(avg(h => h.wind)), gust: Math.max(...l.map(h => h.gust || 0)), dir: mid.dir, sky: avg(skyOf), short: mid.short };
+  x.snow = x.temp <= 37 && l.some(h => /snow|sleet|freezing/i.test(h.short)); x.icon = wxKind(x, light !== 'day'); return x;
+}
+const wxKind = (x, dark) => x.pop >= 30 && x.snow ? 'snow' : x.pop >= 60 ? 'rain' : x.pop >= 30 ? 'drizzle' : x.sky < 30 ? (dark ? 'moon' : 'sun') : x.sky < 70 ? (dark ? 'pmoon' : 'psun') : 'cloud';
+const forecastEnd = () => { if (!NWS) return 0; const g = Object.values(NWS.grids)[0]; let i = g.pop.length; while (i > 0 && g.pop[i - 1] == null) i--; return i ? NWS.t0 + i * HOUR : 0; };
+// How photos are likely to turn out: falling rain, wind ripples, cloudy water and sun glare each take something away.
+function photoAt(w) {
+  const x = w.wx; if (!x) return null; const dark = w.light === 'night';
+  const p = { rain: x.pop / 100 * (x.rate == null ? .8 : clamp(.6 + .4 * x.rate)) * (dark ? .8 : .6), wind: .35 * clamp((Math.max(x.wind, x.gust * .6) - 7) / 13), murk: .25 * (w.clarity ? 1 - w.clarity.s : .3), glare: w.light === 'day' && x.sky < 35 ? .12 : 0 };
+  const s = clamp(1 - Object.values(p).reduce((a, b) => a + b, 0)), top = Object.entries(p).sort((a, b) => b[1] - a[1])[0];
+  return { s, k: s >= .68 ? 'g' : s >= .42 ? 'm' : 'l', word: s >= .68 ? 'Good for photos' : s >= .42 ? 'OK for photos' : 'Hard to photograph', why: top[1] >= .1 ? top[0] : '' };
 }
 function alertsAt(spot, a, b) {
   const live = S.wx[spot.anchor]?.status === 'live', list = live ? S.wx[spot.anchor].data.alerts : NWS ? NWS.alerts.filter(x => (NWS.spotZones[spot.id] || []).includes(x.z)) : [];
@@ -676,11 +696,11 @@ function surgeAt(t) { const s = S.surge; if (!s || !s.active || t < Date.now() -
 function buildWindows() {
   if (!S.tides) return;
   S.surge = surgeNow();
-  const now = Date.now(), end = now + CONFIG.horizonDays * DAY, out = [];
+  const now = Date.now(), end = now + CONFIG.horizonDays * DAY, out = [], xd = farDays();
   for (const spot of CONFIG.spots) {
     const st = S.tides.data.stations[spot.station]; if (!st) continue;
-    for (const e of st.ex) {
-      if (e.type !== 'L' || e.t < now - 2 * HOUR || e.t > end || e.h > CONFIG.thresholds.usefulLowFt) continue;
+    for (const e of xd.length ? [...st.ex.filter(e => e.t <= end), ...farEx(spot.station).filter(e => e.t > end && xd.includes(dayOf(e.t)))] : st.ex) {
+      if (e.type !== 'L' || e.t < now - 2 * HOUR || e.t > end && !xd.length || e.h > CONFIG.thresholds.usefulLowFt) continue;
       const lim = e.h + CONFIG.window.bandFt, cap = CONFIG.window.maxHalfHours * HOUR; let a = e.t, b = e.t;
       while (a - e.t > -cap && levelAt(spot.station, a - 10 * MIN) <= lim) a -= 10 * MIN;
       while (b - e.t < cap && levelAt(spot.station, b + 10 * MIN) <= lim) b += 10 * MIN;
@@ -699,13 +719,14 @@ function scoreWindow(spot, w) {
   push('tide', 'Tide height', ft(h) + (adj ? ` (table ${ft(w.low.h)})` : ''), clamp((C.tideZeroFt - h) / (C.tideZeroFt - C.tideBestFt)),
     (h <= -2 ? 'Big minus tide: the lowest zone is out' : h < 0 ? 'Minus tide: low zone exposed' : h < 1 ? 'Low zone partly exposed' : 'Mostly mid zone') + (adj ? `. Adjusted ${adj > 0 ? '+' : '−'}${Math.abs(adj).toFixed(1)} ft for water running ${adj > 0 ? 'high' : 'low'} today` : ''));
   const L0 = lightAt(t, spot.lat, spot.lon); // day, twilight or night: shown to people, not scored
-  const wx = wxAt(spot, t), wxSrc = S.wx[spot.anchor]?.status;
+  const wx = wxVisit(spot, w.a, w.b, L0), wxSrc = S.wx[spot.anchor]?.status;
   const cl = clarityAt(spot, w), srcNote = wxSrc === 'live' ? 'NWS, live' : NWS ? 'NWS forecast' : 'Sample weather';
   push('clarity', 'Water clarity', cl ? cl.word : 'Unknown', cl ? cl.s : .6, cl ? cl.why : 'Beyond the forecast range: neutral score');
   if (wx) {
+    push('rain', 'Rain while you\'re there', wx.pop < 15 ? 'Dry' : `${wx.pop}% chance`, 1 - clamp(wx.pop / 100 * (wx.rate == null ? .85 : clamp(.6 + .4 * wx.rate)) * (L0 === 'night' ? 1.15 : .9)), wx.pop >= 30 ? (L0 === 'night' ? 'Drops catch your light and speckle the water; rocks get slick' : 'Drops speckle the water; rocks get slick') : srcNote);
     push('wind', 'Wind', wx.wind + ' mph' + (wx.dir ? ' ' + wx.dir : '') + (wx.gust && wx.gust > wx.wind + 5 ? `, gusts ${wx.gust}` : ''), clamp(1 - (Math.max(wx.wind, (wx.gust || 0) * .7) - C.windCalm) / (C.windBad - C.windCalm)), srcNote);
     push('temp', 'Air temperature', wx.temp + '°F', clamp((wx.temp - C.tempCold) / (C.tempWarm - C.tempCold), .15, 1), wx.short || '');
-  } else { for (const [k, l] of [['wind', 'Wind'], ['temp', 'Air temperature']]) push(k, l, 'No forecast yet', .6, 'Beyond the forecast range: neutral score'); }
+  } else { for (const [k, l] of [['rain', 'Rain while you\'re there'], ['wind', 'Wind'], ['temp', 'Air temperature']]) push(k, l, 'No forecast yet', .6, 'Beyond the forecast range: neutral score'); }
   const hrs = hoursOn(spot, t), usable = Math.min(w.b, hrs.close) - Math.max(w.a, hrs.open), of = usable < 45 * MIN ? 0 : openFrac(spot, w.a, w.b); // under 45 open minutes isn't a visit
   push('hours', 'Park open', of >= .99 ? 'Whole window' : of <= 0 ? 'Closed' : Math.round(of * 100) + '% of window', of, (spot.hours.verified ? '' : 'Hours not yet verified') + (M.hours > 1.05 ? ` · weight ×${M.hours.toFixed(1)} for you` : ''));
   const al = alertsAt(spot, w.a, w.b);
@@ -715,10 +736,11 @@ function scoreWindow(spot, w) {
   let score = Math.round(parts.reduce((a, p) => a + p.pts, 0)); const caps = [];
   if (of <= 0) { score = Math.min(score, 30); caps.push('Capped at 30: the park is closed then'); }
   if (h > 1.5) { score = Math.min(score, 40); caps.push('Capped at 40: the low is too high for the lower zones'); }
-  return { score, parts, caps, light: L0, openFrac: of, effH: h, clarity: cl };
+  if (wx && wx.pop >= 60 && score > 69) { score = 69; caps.push('Capped at 69: with rain likely, it can be Good but not Great'); }
+  return { score, parts, caps, light: L0, openFrac: of, effH: h, clarity: cl, wx };
 }
 const cls = s => s >= CONFIG.thresholds.great ? 'g' : s >= CONFIG.thresholds.ok ? 'm' : 'l';
-const upcoming = () => S.wins.filter(w => w.b >= Date.now());
+const upcoming = () => S.wins.filter(w => w.b >= Date.now() && w.low.t <= Date.now() + CONFIG.horizonDays * DAY);
 function bestFor(spotId, from = Date.now()) { return S.wins.filter(w => w.spot.id === spotId && w.b >= from).sort((a, b) => a.low.t - b.low.t)[0]; }
 // The strongest window at a spot over the next week (park-hours windows first), for the spot card.
 function topFor(spotId, from = Date.now()) {

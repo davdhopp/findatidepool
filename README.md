@@ -4,6 +4,12 @@ A live guide to tide pooling on the Puget Sound shore from Mukilteo to Tacoma: w
 
 Four places in one fixed menu: **Home**, **When**, **Map** and **Animals**. Every screen has its own address, so Back works and any beach or low can be shared. `/lincoln/` style addresses give each beach its own link preview.
 
+**When** starts with a question: which days and hours are you free? It answers with the best low tide that fits, the rain forecast for the hours you'd be there, and how photos are likely to turn out. If nothing fits, it says how high the water will be and lists the closest lows that do work. Later dates, up to about a year out, use NOAA's own table.
+
+## How beaches are rated
+
+Tide height counts most (36 of 104 points), then rain during the visit (18), clear water (12), park hours (12), wind (8), kind of shore (8), alerts (7) and air temperature (3). With rain likely, a low can be Good but not Great. Being dark never lowers a rating, but rain counts a little more at night. The numbers are at the top of `src/app.js`.
+
 ## How it works
 
 The site is one self-contained page (`index.html`). GitHub rebuilds it every hour with fresh data and publishes it on GitHub Pages.
