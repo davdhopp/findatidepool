@@ -705,7 +705,7 @@ function buildWindows() {
       while (a - e.t > -cap && levelAt(spot.station, a - 10 * MIN) <= lim) a -= 10 * MIN;
       while (b - e.t < cap && levelAt(spot.station, b + 10 * MIN) <= lim) b += 10 * MIN;
       const w = { spot, a, b, low: e, adj: surgeAt(e.t) }; Object.assign(w, scoreWindow(spot, w));
-      w.bonus = LEARN.bonus(spot); w.pscore = Math.min(100, w.score + (w.bonus ? w.bonus.v : 0)); out.push(w);
+      w.bonus = LEARN.bonus(spot); w.pscore = Math.min(w.cap, w.score + (w.bonus ? w.bonus.v : 0)); // a favorite never lifts a beach past a limit out.push(w);
     }
   }
   S.wins = out.sort((x, y) => x.low.t - y.low.t);
@@ -733,11 +733,12 @@ function scoreWindow(spot, w) {
   push('advisories', 'Advisories', al.length ? al[0].event : cl?.cso ? 'Possible sewer overflow' : 'None active', al.length ? .2 : cl?.cso ? .5 : 1, al.length ? al[0].headline : cl?.cso ? 'Heavy rain the day before; check King County\'s overflow map before touching the water' : 'NWS alerts for this shore');
   const HB = CONFIG.habitat, hab = .6 * HB[spot.sub[0]] + .4 * (HB[spot.sub[1]] ?? HB[spot.sub[0]]);
   push('habitat', 'Habitat', spot.sub.slice(0, 2).join(' and '), hab, 'Rock and cobble hold the most tide pool life; sand and mud hold less');
-  let score = Math.round(parts.reduce((a, p) => a + p.pts, 0)); const caps = [];
-  if (of <= 0) { score = Math.min(score, 30); caps.push('Capped at 30: the park is closed then'); }
-  if (h > 1.5) { score = Math.min(score, 40); caps.push('Capped at 40: the low is too high for the lower zones'); }
-  if (wx && wx.pop >= 60 && score > 69) { score = 69; caps.push('Capped at 69: with rain likely, it can be Good but not Great'); }
-  return { score, parts, caps, light: L0, openFrac: of, effH: h, clarity: cl, wx };
+  let score = Math.round(parts.reduce((a, p) => a + p.pts, 0)), cap = 100; const caps = [];
+  if (of <= 0) { cap = 30; caps.push('Capped at 30: the park is closed then'); }
+  if (h > 1.5) { cap = Math.min(cap, 40); caps.push('Capped at 40: the low is too high for the lower zones'); }
+  if (wx && wx.pop >= 60 && cap > 69) { cap = 69; if (score > 63) caps.push('Capped at 69: with rain likely, it can be Good but not Great'); }
+  score = Math.min(score, cap);
+  return { score, cap, parts, caps, light: L0, openFrac: of, effH: h, clarity: cl, wx };
 }
 const cls = s => s >= CONFIG.thresholds.great ? 'g' : s >= CONFIG.thresholds.ok ? 'm' : 'l';
 const upcoming = () => S.wins.filter(w => w.b >= Date.now() && w.low.t <= Date.now() + CONFIG.horizonDays * DAY);
