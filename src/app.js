@@ -705,7 +705,7 @@ function buildWindows() {
       while (a - e.t > -cap && levelAt(spot.station, a - 10 * MIN) <= lim) a -= 10 * MIN;
       while (b - e.t < cap && levelAt(spot.station, b + 10 * MIN) <= lim) b += 10 * MIN;
       const w = { spot, a, b, low: e, adj: surgeAt(e.t) }; Object.assign(w, scoreWindow(spot, w));
-      w.bonus = LEARN.bonus(spot); w.pscore = Math.min(w.cap, w.score + (w.bonus ? w.bonus.v : 0)); // a favorite never lifts a beach past a limit out.push(w);
+      w.bonus = LEARN.bonus(spot); w.pscore = Math.min(w.cap, w.score + (w.bonus ? w.bonus.v : 0)); /* a favorite never lifts a beach past a limit */ out.push(w);
     }
   }
   S.wins = out.sort((x, y) => x.low.t - y.low.t);
